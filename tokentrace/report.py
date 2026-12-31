@@ -62,6 +62,10 @@ def _start_sentence(c: ContextCost) -> str:
             f"({c.start_usd / (c.total_usd or 1.0):.0%}).")
 
 
+def _sub(text: str) -> str:
+    return f'<div class="d">{_esc(text)}</div>'
+
+
 def context_html(c: ContextCost, max_items: int = 15) -> str:
     if not c.origins:
         return '<p class="sub">No API calls with a prompt.</p>'
@@ -72,7 +76,7 @@ def context_html(c: ContextCost, max_items: int = 15) -> str:
         f"<td class='n'>${r.carry_usd:,.2f}</td><td>{_usd_bar(r.usd, top)}</td><td class='n'>{r.usd / total:.0%}</td></tr>"
         for r in c.origins)
     items = "".join(
-        f"<tr><td>{_esc(r.label)}<div class='d'>{_esc(r.origin)}</div></td><td class='n'>{r.tokens:,}</td>"
+        f"<tr><td>{_esc(r.label)}{'' if r.label == r.origin else _sub(r.origin)}</td><td class='n'>{r.tokens:,}</td>"
         f"<td class='n'>{r.carried_calls}</td><td class='n'>${r.usd:,.2f}</td></tr>" for r in c.items[:max_items])
     start = f" {_start_sentence(c)}" if c.start_tokens else ""
     return (f'<p class="sub">Every call pays for its whole prompt again, so a piece of text costs money when it enters '

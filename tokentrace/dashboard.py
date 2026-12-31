@@ -22,7 +22,7 @@ def _esc(s: Any) -> str:
     return html.escape(str(s if s is not None else ""))
 
 
-def build(conn: sqlite3.Connection, out_dir: Path | str, session_limit: int = 60, days: int = 45,
+def build(conn: sqlite3.Connection, out_dir: Path | str, session_limit: int | None = None, days: int = 45,
           per_session: bool = True) -> Path:
     out = Path(out_dir)
     (out / "sessions").mkdir(parents=True, exist_ok=True)
@@ -105,7 +105,8 @@ def build(conn: sqlite3.Connection, out_dir: Path | str, session_limit: int = 60
 
     index = _render_index(sessions, grand, grand_cost, calls, day_list, series, by_model_tool, tool_rows,
                           finding_counts, savings.summarize(per_session_tips), oversized_tokens, context.combine(contexts),
-                          compare.weekly(measured))
+                          compare.weekly(measured),
+                          f" Only the newest {session_limit} of {len(rows)} sessions." if len(rows) > len(rows[:session_limit]) else "")
     (out / "index.html").write_text(index, encoding="utf-8")
     return out / "index.html"
 
@@ -137,7 +138,7 @@ def _weekly_html(weeks) -> str:
 
 
 def _render_index(sessions, grand: Usage, grand_cost: float, calls: int, day_list, series, by_model_tool,
-                  tool_rows, finding_counts, tip_rows, oversized_tokens, ctx: context.ContextCost, weeks) -> str:
+                  tool_rows, finding_counts, tip_rows, oversized_tokens, ctx: context.ContextCost, weeks, scope: str = "") -> str:
     active_days = len([d for d in day_list if any(series[m][i] for m in series for i in [day_list.index(d)])])
     tiles = [
         ("Estimated spend", f"${grand_cost:,.2f}", f"{len(sessions)} sessions, price table {pricing.PRICING_VERSION}"),
@@ -200,7 +201,7 @@ def _render_index(sessions, grand: Usage, grand_cost: float, calls: int, day_lis
 <title>tokentrace dashboard</title><style>{report._CSS}</style></head>
 <body><main>
 <h1>tokentrace dashboard</h1>
-<div class="sub">generated {time.strftime('%Y-%m-%d %H:%M')} from the local SQLite store. Costs are list-price estimates.</div>
+<div class="sub">generated {time.strftime('%Y-%m-%d %H:%M')} from the local SQLite store. Costs are list-price estimates.{_esc(scope)}</div>
 <div class="tiles">{tiles_html}</div>
 
 <nav class="tabs">

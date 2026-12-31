@@ -358,7 +358,7 @@ def build_parser() -> argparse.ArgumentParser:
     d = sub.add_parser("dashboard", help="build a static HTML dashboard over the SQLite store")
     _db_arg(d)
     d.add_argument("--out", default=str(paths.dashboard_dir()), help="output directory (default %(default)s)")
-    d.add_argument("--sessions", type=int, default=60, help="most recent sessions to include")
+    d.add_argument("--sessions", type=int, metavar="N", help="only the newest N sessions (default: all)")
     d.add_argument("--days", type=int, default=45, help="days shown in the spend chart")
     d.add_argument("--no-sync", dest="sync", action="store_false",
                    help="do not scan ~/.claude/projects for new or changed sessions first")
