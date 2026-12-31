@@ -1,12 +1,30 @@
 [project]
 name = "tokentrace"
-version = "0.1.0"
-description = "Per-step token and cost attribution for AI agent runs (Claude Code transcripts first)"
+dynamic = ["version"]
+description = "See where Claude Code spends your money: per-step costs, what fills the context, and how to spend less"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Arman Chaudhury" }]
+keywords = ["claude", "claude-code", "llm", "tokens", "cost", "prompt-caching", "observability"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development",
+]
 # Stdlib only at runtime: sqlite3, argparse, json, html. Keep it that way.
 dependencies = []
+
+[project.urls]
+Repository = "https://github.com/Arman-Chaudhury/tokentrace"
+Issues = "https://github.com/Arman-Chaudhury/tokentrace/issues"
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
@@ -15,11 +33,14 @@ dev = ["pytest>=8.0"]
 tokentrace = "tokentrace.cli:main"
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 packages = ["tokentrace", "tokentrace.adapters"]
+
+[tool.setuptools.dynamic]
+version = { attr = "tokentrace.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
