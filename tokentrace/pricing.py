@@ -138,6 +138,22 @@ def cost_usd(model: str | None, input_tokens: int, cache_read: int, cache_write:
     ) / 1_000_000
 
 
+def call_rates(e) -> tuple[float, float, float, float] | None:
+    """USD per token for one ``api_call``: fresh input, cache read, cache write, output.
+
+    The write rate blends the two cache lifetimes in the proportion the call used.
+    """
+    p = lookup(e.model)
+    if p is None:
+        return None
+    if p.long is not None and e.context_tokens > (p.long_over or 0):
+        p = p.long
+    w1h = min(max(int((e.payload or {}).get("cache_write_1h_tokens") or 0), 0), e.cache_write_tokens)
+    share = w1h / e.cache_write_tokens if e.cache_write_tokens else 0.0
+    write = share * p.cache_write_1h + (1 - share) * p.cache_write
+    return p.input / 1e6, p.cache_read / 1e6, write / 1e6, p.output / 1e6
+
+
 def write_rate(model: str | None, one_hour: bool) -> float | None:
     """USD per million tokens for a cache write at the given TTL."""
     p = lookup(model)
