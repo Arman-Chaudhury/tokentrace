@@ -2,6 +2,7 @@
 
     tokentrace sessions                      list Claude Code sessions on this machine
     tokentrace report <target> [--format]    per-step attribution report for one session
+    tokentrace context [<target>] [--all]    what filled the context, and what carrying each piece cost
     tokentrace check <target>                findings only; exit 1 on any error-level finding
     tokentrace setup [--write]               add the status line and automatic sync to Claude Code
     tokentrace sync                          copy every session into the permanent database
@@ -23,7 +24,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, attribution, budget, checks, dashboard, paths, report, savings, setup, statusline, store, watch
+from . import __version__, attribution, budget, checks, context, dashboard, paths, report, savings, setup, statusline, store, watch
 from . import sync as syncing
 from .adapters import claude_code
 
@@ -53,12 +54,13 @@ def cmd_report(args: argparse.Namespace) -> int:
     th = checks.Thresholds(oversized_result_chars=args.oversized, cache_rewarm_gap_s=args.cache_gap)
     findings = checks.run_all(events, attr, th)
     tips = savings.advise(events, attr, findings)
+    ctx = context.build(events)
     if args.format == "json":
-        out = report.render_json(attr, findings, tips)
+        out = report.render_json(attr, findings, tips, ctx)
     elif args.format == "html":
-        out = report.render_html(attr, findings, tips)
+        out = report.render_html(attr, findings, tips, ctx)
     else:
-        out = report.render_text(attr, findings, max_rows=args.rows, tips=tips)
+        out = report.render_text(attr, findings, max_rows=args.rows, tips=tips, ctx=ctx)
     if args.out:
         Path(args.out).write_text(out, encoding="utf-8")
         print(f"wrote {args.out} ({len(out):,} bytes) for {path}", file=sys.stderr)
@@ -68,6 +70,28 @@ def cmd_report(args: argparse.Namespace) -> int:
         conn = store.open_db(args.db)
         n = store.ingest(conn, events, path=str(path), title=attr.title, parser_version=claude_code.PARSER_VERSION)
         print(f"stored {n} events in {args.db}", file=sys.stderr)
+    return 0
+
+
+def cmd_context(args: argparse.Namespace) -> int:
+    if args.all:
+        conn = store.open_db(args.db)
+        if args.sync:
+            syncing.sync(conn, args.root)
+        rows = store.sessions(conn)
+        found = [context.build(store.load_events(conn, s["session_id"])) for s in rows
+                 if not args.since or (s["last_ts"] or "") >= args.since]
+        cost = context.combine(found)
+        title = f"{len(found)} sessions" + (f" since {args.since}" if args.since else "")
+    else:
+        path, events = _load(args.target, args.root)
+        cost = context.build(events)
+        title = attribution.build(events).title or path.stem
+    if args.json:
+        print(json.dumps(cost.to_dict(), indent=2))
+        return 0
+    print(f"{title}: ${cost.total_usd:,.2f} estimated\n")
+    print(report.context_text(cost, max_items=args.rows))
     return 0
 
 
@@ -242,6 +266,16 @@ def build_parser() -> argparse.ArgumentParser:
                    help="idle seconds after which a big cache write counts as a re-warm")
     r.add_argument("--db", help="also store the parsed events in this SQLite file")
     r.set_defaults(fn=cmd_report)
+
+    x = sub.add_parser("context", help="what filled the context, and what carrying each piece cost")
+    x.add_argument("target", nargs="?", default="latest")
+    x.add_argument("--all", action="store_true", help="add up every session in the database")
+    x.add_argument("--since", metavar="YYYY-MM-DD", help="with --all, only sessions active on or after this day")
+    x.add_argument("--rows", type=int, default=15, help="pieces to list")
+    x.add_argument("--json", action="store_true")
+    x.add_argument("--no-sync", dest="sync", action="store_false", help="with --all, skip scanning for new sessions")
+    _db_arg(x)
+    x.set_defaults(fn=cmd_context)
 
     c = sub.add_parser("check", help="print findings; exit 1 on error-level findings")
     c.add_argument("target")

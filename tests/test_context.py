@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from tokentrace import context, pricing, store
+from tokentrace import cli, context, pricing, store
 from tokentrace import sync as syncing
 from tokentrace.adapters import claude_code
 from tokentrace.schema import Event
@@ -161,3 +161,32 @@ def test_opens_a_store_made_before_parser_versions(tmp_path):
     old.execute("INSERT INTO sessions VALUES ('s','claude_code',NULL,NULL,NULL,NULL,0,'x')")
     old.commit()
     assert store.sessions(store.open_db(path))[0]["parser_version"] is None
+
+
+def test_combine_adds_sessions_and_folds_what_is_not_shared():
+    def one(label):
+        return context.build([
+            parts(0, ("instruction files", "/p/CLAUDE.md", 3000)), ev("prompt", 1, payload={"chars": 300, "text": label}),
+            call(2, write=1100), ev("tool_use", 3, tool_name="Bash", payload={"command": label}),
+            ev("tool_result", 4, parent_id="tool_use3None", payload={"chars": 3000}), call(5, read=1100, write=1000)])
+    a, b = one("first"), one("second")
+    c = context.combine([a, b])
+    assert c.total_usd == pytest.approx(a.total_usd + b.total_usd) and c.gap_usd == pytest.approx(0, abs=1e-12)
+    labels = {(r.origin, r.label): r for r in c.items}
+    assert labels[("tool output", "Bash")].pieces == 2
+    assert labels[("instruction files", "/p/CLAUDE.md")].tokens == 2 * a.items[[r.label for r in a.items].index("/p/CLAUDE.md")].tokens
+    assert labels[(context.MESSAGES, context.MESSAGES)].pieces == 2
+    assert c.start_tokens == a.start_tokens
+
+
+def test_cli_context_one_session_and_all(projects_root, capsys):
+    assert cli.main(["--root", str(projects_root), "context"]) == 0
+    text = capsys.readouterr().out
+    assert "CONTEXT COST" in text and "generating output" in text
+    assert cli.main(["--root", str(projects_root), "context", "--all", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["total_usd"] == pytest.approx(data["output_usd"] + data["input_usd"], abs=1e-5)
+    assert cli.main(["--root", str(projects_root), "context", "--all", "--since", "2999-01-01"]) == 0
+    assert "0 sessions" in capsys.readouterr().out
+    assert cli.main(["--root", str(projects_root), "report", "latest", "--format", "html"]) == 0
+    assert "What filled the context" in capsys.readouterr().out

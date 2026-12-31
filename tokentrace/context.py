@@ -91,6 +91,7 @@ class ContextCost:
     output_usd: float = 0.0
     origins: list[Row] = field(default_factory=list)      # label is "" here
     items: list[Row] = field(default_factory=list)        # one row per origin and label
+    sessions: int = 1
     start_tokens: int = 0        # main thread's context before the first message
     start_usd: float = 0.0       # what it cost to carry, in every agent and after every compaction
     unused_mcp: list[Row] = field(default_factory=list)   # servers whose tools were never called
@@ -111,7 +112,7 @@ class ContextCost:
 
     def to_dict(self) -> dict[str, Any]:
         return {"total_usd": round(self.total_usd, 6), "output_usd": round(self.output_usd, 6),
-                "input_usd": round(self.input_usd, 6), "itemized_share": round(self.itemized, 4),
+                "input_usd": round(self.input_usd, 6), "itemized_share": round(self.itemized, 4), "sessions": self.sessions,
                 "start_tokens": self.start_tokens, "start_usd": round(self.start_usd, 6),
                 "origins": [r.to_dict() for r in self.origins], "items": [r.to_dict() for r in self.items],
                 "unused_mcp": [r.to_dict() for r in self.unused_mcp]}
@@ -141,6 +142,49 @@ def build(events: list[Event]) -> ContextCost:
     out.unused_mcp = _rows([p for p in pieces if p.origin in MCP_ORIGINS and _slug(p.label) not in called],
                            by_label=True, merge_origins=True)
     return out
+
+
+# Labels that mean the same thing in every session, so they can be added up.
+_STABLE = STANDING | {"skills used", "reminders", MEDIA, NOT_ITEMIZED, "file change notices", "attached files"}
+
+
+def combine(costs: list[ContextCost]) -> ContextCost:
+    """Add up several sessions.
+
+    Pieces that belong to one session (a reply, a message, one command's
+    output) fold into their origin; tool output keeps the tool's name.
+    ``start_tokens`` becomes the median.
+    """
+    out = ContextCost(sessions=len(costs))
+    starts = sorted(c.start_tokens for c in costs if c.start_tokens)
+    out.start_tokens = starts[len(starts) // 2] if starts else 0
+    for c in costs:
+        out.total_usd += c.total_usd
+        out.output_usd += c.output_usd
+        out.start_usd += c.start_usd
+    out.origins = _add_rows([r for c in costs for r in c.origins], lambda r: "")
+    out.items = _add_rows([r for c in costs for r in c.items], _shared_label)
+    out.unused_mcp = _add_rows([r for c in costs for r in c.unused_mcp], lambda r: r.label)
+    return out
+
+
+def _shared_label(r: Row) -> str:
+    if r.origin == TOOL_OUTPUT:
+        return r.label.split(":", 1)[0]
+    return r.label if r.origin in _STABLE else r.origin
+
+
+def _add_rows(rows: list[Row], label) -> list[Row]:
+    out: dict[tuple[str, str], Row] = {}
+    for r in rows:
+        key = (r.origin, label(r))
+        t = out.setdefault(key, Row(r.origin, key[1], 0, 0, 0, 0.0, 0.0))
+        t.tokens += r.tokens
+        t.pieces += r.pieces
+        t.carried_calls = max(t.carried_calls, r.carried_calls)
+        t.entry_usd += r.entry_usd
+        t.carry_usd += r.carry_usd
+    return sorted(out.values(), key=lambda r: -r.usd)
 
 
 class _Walk:

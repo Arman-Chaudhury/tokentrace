@@ -9,6 +9,7 @@ from typing import Any
 from . import pricing
 from .attribution import Attribution, Node
 from .checks import Finding
+from .context import ContextCost
 
 
 # --------------------------------------------------------------------------- #
@@ -33,7 +34,58 @@ def _fmt_dur(s: float | None) -> str:
     return f"{s / 3600:.1f}h"
 
 
-def render_text(attr: Attribution, findings: list[Finding], max_rows: int = 12, tips=None) -> str:
+def context_text(c: ContextCost, max_items: int = 12) -> str:
+    """What the model kept re-reading, and what each piece cost."""
+    total = c.total_usd or 1.0
+    L = [f"CONTEXT COST  (every call pays for its whole prompt again; {c.itemized:.0%} of input cost itemized)",
+         f"  {'what':<26} {'~tokens in':>11} {'entering':>9} {'carrying':>9} {'total':>9} {'share':>6}"]
+    for r in c.origins:
+        L.append(f"  {r.origin:<26} {r.tokens:>11,} {_fmt_usd(r.entry_usd):>9} {_fmt_usd(r.carry_usd):>9} "
+                 f"{_fmt_usd(r.usd):>9} {r.usd / total:>6.0%}")
+    L.append(f"  {'(generating output)':<26} {'':>11} {'':>9} {'':>9} {_fmt_usd(c.output_usd):>9} "
+             f"{c.output_usd / total:>6.0%}")
+    if c.start_tokens:
+        L.append(f"  {_start_sentence(c)}")
+    if c.items:
+        L.append("  Most expensive pieces:")
+        for r in c.items[:max_items]:
+            name = r.origin if r.label == r.origin else f"{r.origin}: {r.label}"
+            L.append(f"  {_fmt_usd(r.usd):>9}  ~{r.tokens:>7,} tok, re-read by {r.carried_calls:>4} calls  {name}")
+    L.append("")
+    return "\n".join(L)
+
+
+def _start_sentence(c: ContextCost) -> str:
+    who = "The session started" if c.sessions == 1 else "The median session started"
+    return (f"{who} at {c.start_tokens:,} tokens before the first message (system prompt, tools, instruction files, "
+            f"skill list). Carrying that kind of text cost {_fmt_usd(c.start_usd)} "
+            f"({c.start_usd / (c.total_usd or 1.0):.0%}).")
+
+
+def context_html(c: ContextCost, max_items: int = 15) -> str:
+    if not c.origins:
+        return '<p class="sub">No API calls with a prompt.</p>'
+    total = c.total_usd or 1.0
+    top = max(r.usd for r in c.origins)
+    rows = "".join(
+        f"<tr><td>{_esc(r.origin)}</td><td class='n'>{r.tokens:,}</td><td class='n'>${r.entry_usd:,.2f}</td>"
+        f"<td class='n'>${r.carry_usd:,.2f}</td><td>{_usd_bar(r.usd, top)}</td><td class='n'>{r.usd / total:.0%}</td></tr>"
+        for r in c.origins)
+    items = "".join(
+        f"<tr><td>{_esc(r.label)}<div class='d'>{_esc(r.origin)}</div></td><td class='n'>{r.tokens:,}</td>"
+        f"<td class='n'>{r.carried_calls}</td><td class='n'>${r.usd:,.2f}</td></tr>" for r in c.items[:max_items])
+    start = f" {_start_sentence(c)}" if c.start_tokens else ""
+    return (f'<p class="sub">Every call pays for its whole prompt again, so a piece of text costs money when it enters '
+            f'the context and on each call that re-reads it. {c.itemized:.0%} of the input cost is tied to a named '
+            f'piece.{_esc(start)}</p>'
+            '<table><thead><tr><th>what</th><th class="n">~tokens in</th><th class="n">entering</th>'
+            f'<th class="n">carrying</th><th>total</th><th class="n">share of cost</th></tr></thead><tbody>{rows}</tbody></table>'
+            '<h2>Most expensive pieces of context</h2><table><thead><tr><th>piece</th><th class="n">~tokens</th>'
+            f'<th class="n">re-read by calls</th><th class="n">cost</th></tr></thead><tbody>{items}</tbody></table>')
+
+
+def render_text(attr: Attribution, findings: list[Finding], max_rows: int = 12, tips=None,
+                ctx: ContextCost | None = None) -> str:
     L: list[str] = []
     t = attr.totals
     L.append(f"tokentrace report  session {attr.session_id}")
@@ -96,6 +148,9 @@ def render_text(attr: Attribution, findings: list[Finding], max_rows: int = 12, 
         L.append(f"  {r['chars']:>9,} chars  ~{r['est_tokens']:>7,} tok  {r['label']}  ({where})")
     L.append("")
 
+    if ctx is not None:
+        L.append(context_text(ctx, max_items=8))
+
     if attr.compactions:
         L.append("COMPACTIONS")
         for c in attr.compactions:
@@ -115,9 +170,10 @@ def render_text(attr: Attribution, findings: list[Finding], max_rows: int = 12, 
 # JSON
 # --------------------------------------------------------------------------- #
 
-def render_json(attr: Attribution, findings: list[Finding], tips=None) -> str:
+def render_json(attr: Attribution, findings: list[Finding], tips=None, ctx: ContextCost | None = None) -> str:
     return json.dumps({"attribution": attr.to_dict(), "findings": [f.to_dict() for f in findings],
-                       "tips": [t.to_dict() for t in tips or []]},
+                       "tips": [t.to_dict() for t in tips or []],
+                       "context": ctx.to_dict() if ctx is not None else None},
                       indent=2, ensure_ascii=False)
 
 
@@ -322,7 +378,7 @@ def _context_svg(series: list[dict[str, Any]], compactions: list[dict[str, Any]]
             f'<text x="{W - 8}" y="{H - 6}" text-anchor="end">API call {n}</text></svg></div>')
 
 
-def render_html(attr: Attribution, findings: list[Finding], tips=None) -> str:
+def render_html(attr: Attribution, findings: list[Finding], tips=None, ctx: ContextCost | None = None) -> str:
     t = attr.totals
     tiles = [
         ("Estimated cost", f"${attr.total_cost_usd:,.2f}", f"price table {attr.pricing_version}"),
@@ -377,6 +433,7 @@ def render_html(attr: Attribution, findings: list[Finding], tips=None) -> str:
         f'<div class="f {f.severity}"><code>{_esc(f.severity)} · {_esc(f.code)}</code>{_esc(f.message)}</div>'
         for f in findings
     ) or '<p class="sub">No findings.</p>'
+    ctx_html = f"<h2>What filled the context</h2>{context_html(ctx)}" if ctx is not None else ""
     from . import viz  # local import: viz depends on attribution only, report stays light
     flow_svg = viz.session_sankey(attr)
     legend = ('<div class="legend"><span><i style="background:var(--s1)"></i>fresh input</span>'
@@ -402,6 +459,7 @@ subagents those tools spawned on the right. Hover an arrow or a box for the numb
 
 <h2>Context size per API call (main thread)</h2>
 {_context_svg(attr.context_series, attr.compactions)}
+{ctx_html}
 
 <h2>By agent</h2>
 <table><thead><tr><th>agent</th><th class="n">calls</th><th class="n">tools</th><th>inclusive cost</th>
