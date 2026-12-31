@@ -7,6 +7,7 @@
     tokentrace ingest <target>...            store chosen sessions in the database
     tokentrace totals                        per-day, per-model totals from the database
     tokentrace watch [<target>]              follow a live session: cost per turn, budget and cache-expiry alerts
+    tokentrace statusline                    print a status bar line from Claude Code's JSON on stdin
     tokentrace dashboard [--open]            sync all sessions into SQLite and build the HTML dashboard
     tokentrace savings [<target>] [--all]    concrete ways to lower cost, each with an estimated saving
 
@@ -21,7 +22,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, attribution, budget, checks, dashboard, paths, report, savings, store, watch
+from . import __version__, attribution, budget, checks, dashboard, paths, report, savings, statusline, store, watch
 from . import sync as syncing
 from .adapters import claude_code
 
@@ -131,6 +132,14 @@ def cmd_watch(args: argparse.Namespace) -> int:
                                      day_usd=args.day_budget, warn_at=args.warn_at,
                                      notify=True if args.notify else None)
     return watch.watch(args.target, root=args.root, interval=args.interval, once=args.once, limits=limits)
+
+
+def cmd_statusline(args: argparse.Namespace) -> int:
+    try:
+        limits = budget.from_sources(budget.load_config(args.config))
+    except (OSError, ValueError):        # a broken config file must not blank the status bar
+        limits = None
+    return statusline.main(sys.stdin, sys.stdout, limits)
 
 
 def cmd_dashboard(args: argparse.Namespace) -> int:
@@ -250,6 +259,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="turn off budget and cache-expiry alerts")
     w.add_argument("--config", help=f"config file with a [budget] table (default {budget.CONFIG_PATH})")
     w.set_defaults(fn=cmd_watch)
+
+    n = sub.add_parser("statusline", help="one line for Claude Code's status bar; reads JSON on stdin")
+    n.add_argument("--config", help=f"config file with a [budget] table (default {budget.CONFIG_PATH})")
+    n.set_defaults(fn=cmd_statusline)
 
     v = sub.add_parser("savings", help="ways to lower cost, with estimated savings")
     v.add_argument("target", nargs="?", default="latest")
