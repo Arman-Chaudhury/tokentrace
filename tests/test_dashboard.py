@@ -76,3 +76,11 @@ def test_cli_dashboard(projects_root, tmp_path, capsys):
     assert rc == 0
     assert (tmp_path / "out" / "index.html").exists()
     assert "synced 1" in capsys.readouterr().err
+
+
+def test_dashboard_shows_context_and_weekly_waste(projects_root, tmp_path):
+    conn = store.open_db(tmp_path / "t.db")
+    syncing.sync(conn, projects_root)
+    page = dashboard.build(conn, tmp_path / "site").read_text(encoding="utf-8")
+    assert "Waste per $100 spent, by week" in page and "Numbers by week" in page
+    assert 'id="context"' in page and "No session here records its context pieces" in page

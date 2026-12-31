@@ -190,7 +190,6 @@ If a Claude Code release changes any of this, the fixture-based tests fail befor
 
 ## Roadmap
 
-- Track whether habits change: free-savings waste per dollar spent, week over week, on the dashboard.
 - An effort tip in `savings`, using the effort level recorded on each call.
 - Publish to PyPI so `uvx tokentrace` works without cloning.
 - Reconciliation against the Anthropic usage API, not only the local `cost-state` (needs an Admin key).
