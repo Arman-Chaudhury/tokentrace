@@ -4,6 +4,7 @@
     tokentrace report <target> [--format]    per-step attribution report for one session
     tokentrace context [<target>] [--all]    what filled the context, and what carrying each piece cost
     tokentrace check <target>                findings only; exit 1 on any error-level finding
+    tokentrace demo [--open]                 a dashboard of invented sessions, to look around
     tokentrace setup [--write]               add the status line and automatic sync to Claude Code
     tokentrace sync                          copy every session into the permanent database
     tokentrace ingest <target>...            store chosen sessions in the database
@@ -21,12 +22,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import sys
 import time
 from datetime import date
 from pathlib import Path
 
-from . import __version__, attribution, budget, checks, compare, context, dashboard, paths, report, savings, setup, statusline, store, watch
+from . import __version__, attribution, budget, checks, compare, context, dashboard, demo, paths, report, savings, setup, statusline, store, watch
 from . import sync as syncing
 from .adapters import claude_code
 
@@ -199,6 +201,23 @@ def cmd_dashboard(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_demo(args: argparse.Namespace) -> int:
+    # Its own folder and database, so invented sessions never mix with real ones.
+    out = Path(args.out).expanduser()
+    demo.prepare(out)
+    transcripts = out / "projects"
+    n = demo.write(transcripts)
+    conn = store.open_db(out / "usage.db")
+    syncing.sync(conn, transcripts)
+    index = dashboard.build(conn, out / "dashboard", days=7 * demo.WEEKS + 1)
+    print(f"wrote {n} invented sessions and {index}")
+    print(f"try: tokentrace --root {shlex.quote(str(transcripts))} report latest")
+    if args.open:
+        import webbrowser
+        webbrowser.open(index.resolve().as_uri())
+    return 0
+
+
 def cmd_compare(args: argparse.Namespace) -> int:
     conn = store.open_db(args.db)
     if args.sync:
@@ -345,6 +364,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="context size at which the long-context tip simulates a /compact (default 200000)")
     v.add_argument("--json", action="store_true")
     v.set_defaults(fn=cmd_savings)
+
+    o = sub.add_parser("demo", help="build a dashboard from invented sessions")
+    o.add_argument("--out", default=str(paths.data_dir() / "demo"), help="folder to write (default %(default)s)")
+    o.add_argument("--open", action="store_true", help="open it in the browser")
+    o.set_defaults(fn=cmd_demo)
 
     m = sub.add_parser("compare", help="waste per dollar before and after a date")
     m.add_argument("date", type=date.fromisoformat, metavar="YYYY-MM-DD", help="first day of the second period")
