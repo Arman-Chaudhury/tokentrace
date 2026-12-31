@@ -19,7 +19,12 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-KINDS = ("prompt", "api_call", "tool_use", "tool_result", "compaction", "cost_snapshot")
+# ``context`` events list pieces of text that entered the prompt without being a
+# prompt or a tool result: system prompt, tool definitions, instruction files...
+# ``payload["parts"]`` is a list of ``[origin, label, chars]``.  With
+# ``payload["base"]`` the parts replace the previous base (the fixed front of
+# the prompt) instead of adding to the conversation.
+KINDS = ("prompt", "api_call", "tool_use", "tool_result", "compaction", "cost_snapshot", "context")
 
 
 @dataclass

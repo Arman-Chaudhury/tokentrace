@@ -8,7 +8,7 @@ Layout on disk (``~/.claude/projects/<project-slug>/``)::
     <session-id>/subagents/workflows/...    workflow-spawned agents, same shape
 
 Facts about the format that this parser depends on (verified against
-Claude Code 2.1.216 through 2.1.301 transcripts):
+Claude Code 2.1.216 through 2.1.358 transcripts):
 
 * One API response is written as several ``assistant`` lines that share
   ``message.id`` and repeat the same ``usage`` block.  Usage is counted once
@@ -19,6 +19,10 @@ Claude Code 2.1.216 through 2.1.301 transcripts):
 * ``system`` lines with ``subtype == "compact_boundary"`` mark a compaction;
   ``compactMetadata`` has ``preTokens`` / ``postTokens``.
 * ``cost-state`` lines are Claude Code's own running totals for the session.
+* ``api-request-shape`` lines (2.1.302 and later) hold the full system prompt
+  and tool definitions of the requests that follow, and ``attachment`` lines
+  hold injected text: instruction files, the skill list, MCP server
+  instructions, reminders.  Only their sizes and names are kept.
 * A model of ``<synthetic>`` marks locally generated messages, not API calls.
 """
 
@@ -34,7 +38,9 @@ from ..schema import Event
 
 SOURCE = "claude_code"
 ATTRIBUTION_DEPTH = "steps"
-FORMAT_VERSIONS_SEEN = ("2.1.216", "2.1.295", "2.1.296", "2.1.301")
+# Bump when the parser records something new, so sync reads existing files again.
+PARSER_VERSION = "2026-12-30"
+FORMAT_VERSIONS_SEEN = ("2.1.216", "2.1.295", "2.1.296", "2.1.301", "2.1.358")
 
 DEFAULT_ROOT = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude"))) / "projects"
 
@@ -216,6 +222,9 @@ def _parse_file(path: Path, session_id: str, agent_id: str | None, parent_tool_u
                         "chars": len(text),
                         "is_error": bool(block.get("is_error")),
                     }
+                    media = _media_count(block.get("content"))
+                    if media:
+                        payload["media"] = media
                     tur = d.get("toolUseResult")
                     if isinstance(tur, dict):
                         fp = tur.get("filePath") or (tur.get("file") or {}).get("filePath")
@@ -235,13 +244,20 @@ def _parse_file(path: Path, session_id: str, agent_id: str | None, parent_tool_u
                         ts=ts, agent_id=agent_id, turn=turn, parent_id=tu, payload=payload,
                     ))
                 continue
-            if d.get("isMeta"):
-                continue
             text = _prompt_text(content)
+            if d.get("isMeta"):
+                if text:
+                    skill = d.get("invokedSkill")
+                    part = ["skills used", _skill_name(skill), len(text)] if skill else ["reminders", "other", len(text)]
+                    events.append(_context_event(prefix, d, len(events), session_id, ts, agent_id, turn, [part]))
+                continue
             is_compact = bool(d.get("isCompactSummary"))
             if not is_compact:
                 turn += 1
             payload = {"text": text[:200], "chars": len(text), "compact_summary": is_compact}
+            media = _media_count(content)
+            if media:
+                payload["media"] = media
             events.append(Event(
                 id=f"{prefix}prompt:{d.get('uuid') or len(events)}", session_id=session_id, source=SOURCE,
                 kind="prompt", ts=ts, agent_id=agent_id, turn=turn,
@@ -298,6 +314,16 @@ def _parse_file(path: Path, session_id: str, agent_id: str | None, parent_tool_u
                 },
             ))
 
+        elif t == "api-request-shape":
+            parts = _shape_parts(d.get("shape") or {})
+            if parts:
+                events.append(_context_event(prefix, d, len(events), session_id, ts, agent_id, turn, parts, base=True))
+
+        elif t == "attachment":
+            parts = _attachment_parts(d.get("attachment") or {}, d.get("rendered"))
+            if parts:
+                events.append(_context_event(prefix, d, len(events), session_id, ts, agent_id, turn, parts))
+
         elif t == "cost-state" and agent_id is None:
             events.append(Event(
                 id=f"cost:{len(events)}", session_id=session_id, source=SOURCE, kind="cost_snapshot",
@@ -330,6 +356,70 @@ def _parse_file(path: Path, session_id: str, agent_id: str | None, parent_tool_u
 # --------------------------------------------------------------------------- #
 # Helpers
 # --------------------------------------------------------------------------- #
+
+def _context_event(prefix: str, d: dict[str, Any], n: int, session_id: str, ts: str, agent_id: str | None,
+                   turn: int, parts: list[list[Any]], base: bool = False) -> Event:
+    return Event(id=f"{prefix}context:{d.get('uuid') or n}", session_id=session_id, source=SOURCE, kind="context",
+                 ts=ts, agent_id=agent_id, turn=turn, payload={"parts": parts, "base": base})
+
+
+def mcp_server(tool_name: str | None) -> str | None:
+    """``github`` for ``mcp__github__create_issue``; None for built-in tools."""
+    bits = (tool_name or "").split("__")
+    return bits[1] if len(bits) >= 3 and bits[0] == "mcp" else None
+
+
+def _shape_parts(shape: dict[str, Any]) -> list[list[Any]]:
+    """Sizes of the system prompt and of each tool definition; MCP tools are grouped by server."""
+    sizes: dict[tuple[str, str], int] = {}
+    system = shape.get("system")
+    n = len(system) if isinstance(system, str) else len(_prompt_text(system))
+    if n:
+        sizes[("system prompt", "system prompt")] = n
+    for tool in shape.get("tools") or []:
+        if not isinstance(tool, dict):
+            continue
+        name = str(tool.get("name") or tool.get("type") or "?")
+        server = mcp_server(name)
+        key = ("MCP tool definitions", server) if server else ("built-in tool definitions", name)
+        sizes[key] = sizes.get(key, 0) + len(json.dumps(tool, ensure_ascii=False))
+    return [[origin, label, chars] for (origin, label), chars in sizes.items()]
+
+
+# What each kind of attachment is, in words a report can show.
+_ATTACHMENT_ORIGINS = {
+    "skill_listing": "skill list",
+    "invoked_skills": "skills used",
+    "agent_listing_delta": "agent list",
+    "deferred_tools_delta": "deferred tool names",
+    "queued_command": "your messages",
+    "file": "attached files",
+    "edited_text_file": "file change notices",
+}
+
+
+def _attachment_parts(att: dict[str, Any], rendered: Any) -> list[list[Any]]:
+    """Sizes of the text an attachment put in the prompt; empty when it was never sent."""
+    kind = str(att.get("type") or "?")
+    total = sum(len(m["content"]) if isinstance(m.get("content"), str) else len(_prompt_text(m.get("content")))
+                for m in rendered or [] if isinstance(m, dict))
+    if not total:
+        return []
+    if kind == "instructions":
+        return [["instruction files", str(f.get("path") or "?"), len(f.get("content") or "")]
+                for f in att.get("files") or [] if isinstance(f, dict)]
+    if kind == "mcp_instructions_delta":
+        names, blocks = att.get("addedNames") or [], att.get("addedBlocks") or []
+        if names and len(names) == len(blocks):
+            return [["MCP server instructions", str(n), len(str(b))] for n, b in zip(names, blocks)]
+        return [["MCP server instructions", "all servers", total]]
+    origin = _ATTACHMENT_ORIGINS.get(kind, "reminders")
+    return [[origin, kind if origin == "reminders" else origin, total]]
+
+
+def _skill_name(skill: Any) -> str:
+    return str(skill.get("name") or "skill") if isinstance(skill, dict) else str(skill)
+
 
 def _is_tool_result(content: Any) -> bool:
     return isinstance(content, list) and any(
@@ -364,6 +454,12 @@ def _result_text(content: Any) -> str:
                 parts.append(str(b))
         return "\n".join(parts)
     return json.dumps(content)
+
+
+def _media_count(content: Any) -> int:
+    """Images and documents, whose token count has nothing to do with their text."""
+    blocks = content if isinstance(content, list) else []
+    return sum(1 for b in blocks if isinstance(b, dict) and b.get("type") in ("image", "document"))
 
 
 _KEEP_KEYS = {

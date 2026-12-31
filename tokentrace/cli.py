@@ -66,7 +66,7 @@ def cmd_report(args: argparse.Namespace) -> int:
         sys.stdout.write(out)
     if args.db:
         conn = store.open_db(args.db)
-        n = store.ingest(conn, events, path=str(path), title=attr.title)
+        n = store.ingest(conn, events, path=str(path), title=attr.title, parser_version=claude_code.PARSER_VERSION)
         print(f"stored {n} events in {args.db}", file=sys.stderr)
     return 0
 
@@ -105,7 +105,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     for target in args.targets:
         path, events = _load(target, args.root)
         attr = attribution.build(events)
-        n = store.ingest(conn, events, path=str(path), title=attr.title)
+        n = store.ingest(conn, events, path=str(path), title=attr.title, parser_version=claude_code.PARSER_VERSION)
         total += n
         print(f"{path.stem}: {n} events, ${attr.total_cost_usd:,.2f}")
     print(f"stored {total} events in {args.db}")
