@@ -34,3 +34,21 @@ def test_daily_totals_price_each_call_by_its_own_length(tmp_path):
     store.ingest(conn, calls)
     # 120k tokens in total, but neither prompt passes 100k
     assert store.daily_totals(conn)[0]["cost_usd"] == pytest.approx(2 * 60_000 * 0.01 / 1e6)
+
+
+def _one_call(model: str) -> list[Event]:
+    return [Event(id="c", session_id="s", source="test", kind="api_call", ts="2026-12-30T12:00:00Z", model=model,
+                  output_tokens=1_000_000, payload={"has_usage": True})]
+
+
+def test_borrowed_price_is_reported_not_silent():
+    assert pricing.borrowed_from("claude-opus-5-6") is None
+    assert pricing.borrowed_from("claude-opus-5-6[1m]") is None
+    assert pricing.borrowed_from("claude-haiku-4-5-20251001") is None
+    assert pricing.borrowed_from("claude-opus-5-9") == "claude-opus-5"
+    events = _one_call("claude-opus-5-9")
+    found = [f for f in checks.run_all(events, attribution.build(events)) if f.code == "borrowed_model_price"]
+    assert len(found) == 1 and found[0].data["models"] == {"claude-opus-5-9": "claude-opus-5"}
+    assert found[0].data["cost_usd"] == pytest.approx(25.0)
+    events = _one_call("claude-opus-5-6")
+    assert not [f for f in checks.run_all(events, attribution.build(events)) if f.code == "borrowed_model_price"]

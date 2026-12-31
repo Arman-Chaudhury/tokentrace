@@ -85,17 +85,34 @@ def normalize_model(model: str | None) -> str:
     return "-".join(parts)
 
 
-def lookup(model: str | None) -> Price | None:
-    if model in FREE_MODELS:
-        return Price(0, 0, 0, 0)
-    key = normalize_model(model)
-    parts = key.split("-")
+def priced_as(model: str | None) -> str | None:
+    """The table row used for ``model``: its own id, or the closest shorter prefix."""
+    parts = normalize_model(model).split("-")
     while parts:
         cand = "-".join(parts)
         if cand in PRICES:
-            return PRICES[cand]
+            return cand
         parts.pop()
     return None
+
+
+def borrowed_from(model: str | None) -> str | None:
+    """The older model whose price stands in for ``model``, or None when it has its own row.
+
+    A point release (``claude-opus-5-7``) falls back to the row of its base
+    version (``claude-opus-5``), which can be well off.
+    """
+    if model in FREE_MODELS:
+        return None
+    row = priced_as(model)
+    return row if row is not None and row != normalize_model(model) else None
+
+
+def lookup(model: str | None) -> Price | None:
+    if model in FREE_MODELS:
+        return Price(0, 0, 0, 0)
+    row = priced_as(model)
+    return PRICES[row] if row is not None else None
 
 
 def cost_usd(model: str | None, input_tokens: int, cache_read: int, cache_write: int, output: int,

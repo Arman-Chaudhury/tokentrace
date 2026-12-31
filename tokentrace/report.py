@@ -6,6 +6,7 @@ import html
 import json
 from typing import Any
 
+from . import pricing
 from .attribution import Attribution, Node
 from .checks import Finding
 
@@ -49,7 +50,8 @@ def render_text(attr: Attribution, findings: list[Finding], max_rows: int = 12, 
     L.append("BY MODEL")
     L.append(f"  {'model':<28} {'calls':>6} {'cost':>10} {'tokens':>14} {'output':>10}")
     for m, d in sorted(attr.models.items(), key=lambda kv: kv[1]["cost_usd"], reverse=True):
-        flag = "" if d["priced"] else "  (no price)"
+        row = pricing.borrowed_from(m)
+        flag = "  (no price)" if not d["priced"] else f"  (priced as {row})" if row else ""
         L.append(f"  {m:<28} {d['calls']:>6} {_fmt_usd(d['cost_usd']):>10} "
                  f"{_fmt_tokens(d['usage']['total']):>14} {_fmt_tokens(d['usage']['output_tokens']):>10}{flag}")
     L.append("")
@@ -240,6 +242,12 @@ def _esc(s: Any) -> str:
     return html.escape(str(s if s is not None else ""))
 
 
+def _price_note(model: str, priced: bool) -> str:
+    row = pricing.borrowed_from(model)
+    note = "no price" if not priced else f"priced as {row}" if row else ""
+    return f' <span class="err-tag">({_esc(note)})</span>' if note else ""
+
+
 def _bar(value: float, maximum: float, label: str) -> str:
     w = 0 if maximum <= 0 else max(0.0, min(100.0, 100.0 * value / maximum))
     return f'<div class="bar"><i style="width:{w:.1f}%"></i><b>{_esc(label)}</b></div>'
@@ -355,7 +363,7 @@ def render_html(attr: Attribution, findings: list[Finding], tips=None) -> str:
         for x in attr.tools
     )
     models_rows = "".join(
-        f"<tr><td>{_esc(m)}{'' if d['priced'] else ' <span class=err-tag>(no price)</span>'}</td>"
+        f"<tr><td>{_esc(m)}{_price_note(m, d['priced'])}</td>"
         f"<td class='n'>{d['calls']}</td><td class='n'>${d['cost_usd']:,.2f}</td>"
         f"<td class='n'>{d['usage']['total']:,}</td><td>{_stack(d['usage'])}</td></tr>"
         for m, d in sorted(attr.models.items(), key=lambda kv: kv[1]["cost_usd"], reverse=True)
