@@ -69,9 +69,30 @@ No runtime dependencies. Python 3.11 or newer.
 | `tokentrace totals --db usage.db` | Per-day, per-model tokens and cost from the database |
 | `tokentrace dashboard [--open]` | Sync every session on the machine into the SQLite store, then write a static dashboard to `reports/dashboard/`: spend per day by model, a flow diagram of cost from models through activities to tools, token mix, a sessions table linking to a full report page per session, tools and recurring findings across sessions. No server, no JavaScript dependencies |
 | `tokentrace savings [<target>]` | Concrete ways to lower the cost of a session, each with the dollars it would have saved and the evidence. `--all` adds them up across every session in the database. Also shown in `report` and on the dashboard's Savings tab |
-| `tokentrace watch [<target>]` | Follow a live session. Prints one line per turn as it runs, with the turn's cost, the current context size and cache hit rate, and the running session total, plus any new waste finding. Defaults to the most recent session |
+| `tokentrace watch [<target>]` | Follow a live session. Prints one line per turn as it runs, with the turn's cost, the current context size and cache hit rate, and the running session total, plus any new waste finding. Defaults to the most recent session. Also warns when the session or the day nears and passes a budget, and when an idle session's prompt cache is about to expire (see below) |
 
 `<target>` is a transcript path, a session directory, a session id prefix, or `latest`.
+
+### Alerts in `watch`
+
+`watch` warns once per threshold, in the terminal and, with `--notify`, as a macOS notification:
+
+- **Session and day budgets.** `--session-budget 20 --day-budget 60` warns at 80% (`--warn-at`) and again when a budget is passed. The day total covers every session that spent money today, by local date.
+- **Cache about to expire.** While you are idle, it warns 10 minutes before the prompt cache runs out (1 hour for Claude Code's writes). That is the cheap moment to /compact, because the compaction still reads from cache.
+- **Cache expired.** Once it has run out, the next message rewrites the whole context. The alert gives that cost and suggests /clear if you are switching tasks, since /compact would now pay the same rewrite.
+
+Defaults can live in `~/.config/tokentrace/config.toml`, and flags override them:
+
+```toml
+[budget]
+session_usd = 20
+day_usd = 60
+warn_at = 0.8
+expiry_lead_min = 10
+notify = true
+```
+
+`--no-alerts` turns all of this off.
 
 ## How attribution works
 
@@ -125,10 +146,12 @@ If a Claude Code release changes any of this, the fixture-based tests fail befor
 
 ## Roadmap
 
-- More adapters (Cursor, Codex CLI, raw API logs) producing the same events, each declaring its attribution depth: steps, calls, or totals only.
-- Reconciliation against the Anthropic usage API, not only the local `cost-state`.
-- Budget alerts: warn in `watch` when a session or a day passes a set amount, and when a resume is about to rewrite a large expired cache.
-- Side-by-side comparison of the same task run in two tools.
+- Show cost and cache time left in the Claude Code status line, so the alerts reach you without a second terminal.
+- Track whether habits change: free-savings waste per dollar spent, week over week, on the dashboard.
+- An effort tip in `savings`, using the effort level recorded on each call.
+- Publish to PyPI so `uvx tokentrace` works without cloning.
+- Reconciliation against the Anthropic usage API, not only the local `cost-state` (needs an Admin key).
+- More adapters (Cursor, Codex CLI, raw API logs) producing the same events, then side-by-side comparison of the same task run in two tools.
 
 ## Development
 
