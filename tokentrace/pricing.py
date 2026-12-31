@@ -1,6 +1,7 @@
 """Versioned price table.
 
-Prices are USD per million tokens, Anthropic first-party API list prices.
+Prices are USD per million tokens, Anthropic first-party API list prices, from
+https://platform.claude.com/docs/en/about-claude/pricing (read 2026-12-30).
 ``PRICING_VERSION`` is stored alongside every computed cost so old reports can
 be recomputed when the table changes.  Cache-write and cache-read rates that
 Anthropic has not published per model use the standard multipliers
@@ -16,7 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-PRICING_VERSION = "2026-11-08"
+PRICING_VERSION = "2026-12-30"
 
 
 @dataclass(frozen=True)
@@ -43,16 +44,20 @@ def _std(inp: float, out: float, cache_read: float | None = None) -> Price:
 # Keys are model-id prefixes.  Lookup strips "[1m]" and trailing date suffixes
 # and then tries progressively shorter dash-separated prefixes.
 PRICES: dict[str, Price] = {
+    "claude-fable-5-2": _std(8.00, 40.00, cache_read=0.20),
+    "claude-mythos-5-2": _std(8.00, 40.00, cache_read=0.20),
     "claude-fable-5-1": _std(10.00, 50.00, cache_read=0.25),
     "claude-mythos-5-1": _std(10.00, 50.00, cache_read=0.25),
     "claude-fable-5": _std(10.00, 50.00),
+    "claude-opus-5-6": _std(4.00, 20.00, cache_read=0.20),
     "claude-opus-5-5": _std(4.00, 20.00, cache_read=0.20),
     "claude-opus-5": _std(5.00, 25.00),
     "claude-opus-4-8": _std(5.00, 25.00),
     "claude-opus-4-7": _std(5.00, 25.00),
     "claude-opus-4-6": _std(5.00, 25.00),
     "claude-opus-4-5": _std(5.00, 25.00),
-    "claude-sonnet-5-5": _std(2.00, 10.00, cache_read=0.20),
+    "claude-sonnet-5-6": _std(2.00, 10.00, cache_read=0.10),
+    "claude-sonnet-5-5": _std(2.00, 10.00, cache_read=0.10),
     "claude-sonnet-5": _std(2.00, 10.00),
     "claude-sonnet-4-6": _std(3.00, 15.00),
     "claude-sonnet-4-5": _std(3.00, 15.00),
