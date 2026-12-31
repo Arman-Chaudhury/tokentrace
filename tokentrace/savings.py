@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import pricing
+from . import context, pricing
 from .attribution import Attribution
 from .checks import Finding
 from .schema import Event
@@ -32,6 +32,9 @@ DEFAULT_POST_COMPACT = 30_000
 COMPACT_SUMMARY_TOKENS = 8_000
 # A trimmed tool result: roughly what `| head -100` or a Read with a limit returns.
 TRIMMED_RESULT_TOKENS = 1_000
+
+# Instruction and memory files above this size are worth shortening.
+LONG_FILE_TOKENS = 2_000
 
 # One step down in price within the current generation, for the model tip.
 CHEAPER_MODEL = {
@@ -72,7 +75,10 @@ def advise(events: list[Event], attr: Attribution, findings: list[Finding],
     base = _base_context(calls)
     post = _post_compact(attr)
     tips: list[Tip] = []
+    ctx = context.build(events)
     for tip in (
+        unused_servers(ctx),
+        long_instructions(ctx),
         idle_resumes(findings, base),
         cache_breaks(findings),
         oversized_output(events, calls),
@@ -190,9 +196,51 @@ def oversized_output(events: list[Event], calls: list[Event]) -> Tip | None:
     )
 
 
+def unused_servers(ctx: context.ContextCost) -> Tip | None:
+    """MCP servers send their tool definitions and instructions whether or not anything calls them."""
+    if not ctx.unused_mcp:
+        return None
+    saved = sum(r.usd for r in ctx.unused_mcp)
+    names = [r.label for r in ctx.unused_mcp]
+    top = ctx.unused_mcp[0]
+    return Tip(
+        "unused_mcp", "free",
+        "Disconnect MCP servers you are not using",
+        saved,
+        "A connected server puts its tool definitions and instructions in the prompt of every call. Turn off the ones "
+        "this kind of work does not need with /mcp. Do it before you start: changing the tool list mid-session "
+        "rewrites the cache.",
+        f"No tool was called from {len(names)} server entr{'y' if len(names) == 1 else 'ies'} "
+        f"({', '.join(names[:5])}{', ...' if len(names) > 5 else ''}). The most expensive, {top.label}, cost "
+        f"${top.usd:.2f} to carry.",
+        {"servers": [r.to_dict() for r in ctx.unused_mcp]},
+    )
+
+
 # --------------------------------------------------------------------------- #
 # Tradeoffs
 # --------------------------------------------------------------------------- #
+
+def long_instructions(ctx: context.ContextCost) -> Tip | None:
+    """CLAUDE.md and memory files ride along on every call."""
+    # ``tokens`` adds up every copy (one per agent and compaction); judge a file by one copy.
+    files = [r for r in ctx.items if r.origin == "instruction files" and r.tokens / r.pieces > LONG_FILE_TOKENS]
+    if not files:
+        return None
+    saved = sum(r.usd for r in files) / 2
+    top = files[0]
+    return Tip(
+        "long_instructions", "tradeoff",
+        "Shorten long instruction and memory files",
+        saved,
+        "CLAUDE.md and memory files are sent with every call. Keep in them only what most sessions need, and move the "
+        "rest to files Claude can open when a task calls for it. The trade-off: it no longer knows those details "
+        "without looking.",
+        f"{len(files)} file(s) over {LONG_FILE_TOKENS:,} tokens. The most expensive, {top.label} "
+        f"(~{top.tokens // top.pieces:,} tokens), cost ${top.usd:.2f} to carry. The estimate halves each file.",
+        {"files": [r.to_dict() for r in files]},
+    )
+
 
 def long_context(calls: list[Event], attr: Attribution, cap: int, post: int) -> Tip | None:
     """Replay the main thread with a /compact whenever context passes ``cap``."""

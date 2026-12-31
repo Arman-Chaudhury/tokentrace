@@ -171,3 +171,34 @@ def test_sync_reingests_rows_from_an_older_price_table(projects_root, tmp_path):
     assert syncing.sync(conn, projects_root).unchanged == 1
     conn.execute("UPDATE sessions SET pricing_version = 'old'")
     assert syncing.sync(conn, projects_root).stored == 1
+
+
+# ---- context tips --------------------------------------------------------------
+
+def _context(i: int, *parts) -> Event:
+    return Event(id=f"x{i}", session_id="s", source="test", kind="context", ts="2026-10-15T11:59:00.000Z",
+                 payload={"parts": [list(p) for p in parts], "base": False})
+
+
+def _tips(events):
+    attr = attribution.build(events)
+    return {t.code: t for t in savings.advise(events, attr, checks.run_all(events, attr))}
+
+
+def test_unused_server_tip_is_what_carrying_it_cost():
+    events = [_context(0, ("MCP tool definitions", "gh", 300_000)), _call(1, 1, 0, 100_000, w1h=100_000),
+              _call(2, 2, 100_000, 0)]
+    tip = _tips(events)["unused_mcp"]
+    p = pricing.lookup(MODEL)
+    assert tip.kind == "free" and "gh" in tip.evidence
+    assert abs(tip.saved_usd - 100_000 * (p.cache_write_1h + p.cache_read) / 1e6) < 0.01
+    used = Event(id="t", session_id="s", source="test", kind="tool_use", ts="2026-10-15T12:01:30.000Z",
+                 parent_id="c1", tool_name="mcp__gh__list", payload={})
+    assert "unused_mcp" not in _tips([*events, used])
+
+
+def test_long_instruction_tip_looks_at_one_copy_of_the_file():
+    call = _call(1, 1, 0, 8_000, w1h=8_000)
+    assert "long_instructions" in _tips([_context(0, ("instruction files", "/p/CLAUDE.md", 24_000)), call])
+    copies = [_context(i, ("instruction files", "/p/CLAUDE.md", 4_500)) for i in range(5)]
+    assert "long_instructions" not in _tips([*copies, call])

@@ -14,7 +14,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-from . import attribution, checks, pricing, report, savings, store, viz
+from . import attribution, checks, context, pricing, report, savings, store, viz
 from .schema import Usage
 
 
@@ -34,6 +34,7 @@ def build(conn: sqlite3.Connection, out_dir: Path | str, session_limit: int = 60
     finding_counts: Counter[str] = Counter()
     oversized_tokens = 0
     per_session_tips: list[tuple[str, list[savings.Tip]]] = []
+    contexts: list[context.ContextCost] = []
     grand = Usage()
     grand_cost = 0.0
     calls = 0
@@ -46,6 +47,9 @@ def build(conn: sqlite3.Connection, out_dir: Path | str, session_limit: int = 60
         findings = checks.run_all(events, attr)
         warn = sum(1 for f in findings if f.severity in ("warn", "error"))
         tips = savings.advise(events, attr, findings)
+        ctx = context.build(events)
+        if any(e.kind == "context" for e in events):      # older transcripts do not record the pieces
+            contexts.append(ctx)
         per_session_tips.append((s["session_id"], tips))
         for f in findings:
             finding_counts[f.code] += 1
@@ -75,7 +79,7 @@ def build(conn: sqlite3.Connection, out_dir: Path | str, session_limit: int = 60
 
         page = f"sessions/{s['session_id']}.html"
         if per_session:
-            (out / page).write_text(report.render_html(attr, findings, tips), encoding="utf-8")
+            (out / page).write_text(report.render_html(attr, findings, tips, ctx), encoding="utf-8")
         sessions.append({
             "session_id": s["session_id"], "title": attr.title or s["title"] or s["session_id"][:8],
             "start": (attr.start_ts or "")[:10], "active_s": attr.active_s, "calls": sum(m["calls"] for m in attr.models.values()),
@@ -98,7 +102,7 @@ def build(conn: sqlite3.Connection, out_dir: Path | str, session_limit: int = 60
     series = {m: [cost_by_day_model.get((day, m), 0.0) for day in day_list] for m in models}
 
     index = _render_index(sessions, grand, grand_cost, calls, day_list, series, by_model_tool, tool_rows,
-                          finding_counts, savings.summarize(per_session_tips), oversized_tokens)
+                          finding_counts, savings.summarize(per_session_tips), oversized_tokens, context.combine(contexts))
     (out / "index.html").write_text(index, encoding="utf-8")
     return out / "index.html"
 
@@ -115,7 +119,7 @@ def _fmt_dur(s: float | None) -> str:
 
 
 def _render_index(sessions, grand: Usage, grand_cost: float, calls: int, day_list, series, by_model_tool,
-                  tool_rows, finding_counts, tip_rows, oversized_tokens) -> str:
+                  tool_rows, finding_counts, tip_rows, oversized_tokens, ctx: context.ContextCost) -> str:
     active_days = len([d for d in day_list if any(series[m][i] for m in series for i in [day_list.index(d)])])
     tiles = [
         ("Estimated spend", f"${grand_cost:,.2f}", f"{len(sessions)} sessions, price table {pricing.PRICING_VERSION}"),
@@ -125,6 +129,8 @@ def _render_index(sessions, grand: Usage, grand_cost: float, calls: int, day_lis
         ("Free savings found", f"${sum(r['saved_usd'] for r in tip_rows if r['kind'] == 'free'):,.2f}",
          "estimated, see the Savings tab"),
         ("Oversized results", f"~{oversized_tokens:,}", "tokens pushed into context in one go"),
+        ("Starting context", f"{ctx.start_tokens:,}" if ctx.start_tokens else "n/a",
+         "tokens before the first message, see the Context tab"),
     ]
     tiles_html = "".join(f'<div class="tile"><div class="k">{_esc(k)}</div><div class="v">{_esc(v)}</div>'
                          f'<div class="d">{_esc(d)}</div></div>' for k, v, d in tiles)
@@ -167,6 +173,10 @@ def _render_index(sessions, grand: Usage, grand_cost: float, calls: int, day_lis
         for r in tip_rows
     ) or '<p class="sub">No savings found.</p>'
 
+    ctx_html = (f'<p class="sub">From the {ctx.sessions} sessions whose transcripts record it (Claude Code 2.1.302 and '
+                f'later).</p>{report.context_html(ctx)}' if ctx.sessions else
+                '<p class="sub">No session here records its context pieces. Claude Code 2.1.302 and later do.</p>')
+
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>tokentrace dashboard</title><style>{report._CSS}</style></head>
@@ -178,6 +188,7 @@ def _render_index(sessions, grand: Usage, grand_cost: float, calls: int, day_lis
 <nav class="tabs">
 <a href="#overview" data-tab="overview" class="on">Overview</a>
 <a href="#savings" data-tab="savings">Savings</a>
+<a href="#context" data-tab="context">Context</a>
 <a href="#flow" data-tab="flow">Flow</a>
 <a href="#sessions" data-tab="sessions">Sessions</a>
 <a href="#tools" data-tab="tools">Tools and findings</a>
@@ -196,6 +207,11 @@ def _render_index(sessions, grand: Usage, grand_cost: float, calls: int, day_lis
 bound. Free wins (about ${free_total:,.2f} here) do the same work for less; tradeoffs give something up, and the tip
 says what. Per-session evidence is on each session page.</p>
 {tip_html}
+</section>
+
+<section class="panel" id="context">
+<h2>What fills the context</h2>
+{ctx_html}
 </section>
 
 <section class="panel" id="flow">

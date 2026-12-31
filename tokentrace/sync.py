@@ -36,9 +36,10 @@ def sync(conn: sqlite3.Connection, root: Path | str | None = None) -> Result:
         if r["bytes"] == 0:
             continue
         k = known.get(r["session_id"])
-        # Re-ingest when the file changed or when it was stored under an older
-        # price table (older rows may lack fields the current pricing reads).
-        if k and k["ingested_at"] >= r["modified"] and k["pricing_version"] == pricing.PRICING_VERSION:
+        # Read again when the file changed, or when it was stored by an older
+        # parser or price table (older rows may lack fields the reports use).
+        if (k and k["ingested_at"] >= r["modified"] and k["pricing_version"] == pricing.PRICING_VERSION
+                and k["parser_version"] == claude_code.PARSER_VERSION):
             res.unchanged += 1
             continue
         events = claude_code.parse_session(r["path"])
@@ -47,7 +48,8 @@ def sync(conn: sqlite3.Connection, root: Path | str | None = None) -> Result:
         if k:
             events, extra = merge(events, store.load_events(conn, r["session_id"]))
             res.merged += bool(extra)
-        store.ingest(conn, events, path=r["path"], title=attribution.build(events).title)
+        store.ingest(conn, events, path=r["path"], title=attribution.build(events).title,
+                     parser_version=claude_code.PARSER_VERSION)
         res.stored += 1
     return res
 

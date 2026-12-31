@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import pricing
+from . import context, pricing
 from .attribution import Attribution, Node, parse_ts
 from .schema import Event, Usage
 
@@ -285,6 +285,11 @@ def sanity(events: list[Event], attr: Attribution) -> list[Finding]:
                            f"no price of its own for {pairs}; ${spent:,.2f} of this session's cost may be off. "
                            f"Add the model to pricing.py (table version {pricing.PRICING_VERSION})",
                            {"models": borrowed, "cost_usd": spent}))
+
+    gap = context.build(events).gap_usd
+    if abs(gap) > 0.01:
+        out.append(Finding("error", "context_cost_mismatch",
+                           f"the pieces of context add up to ${gap:+.4f} off the session's cost", {"gap_usd": gap}))
 
     # Tree invariant: inclusive numbers must equal the sum of events.
     tree_total = attr.tree.usage.total

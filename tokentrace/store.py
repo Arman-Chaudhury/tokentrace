@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     first_ts     TEXT,
     last_ts      TEXT,
     ingested_at  REAL NOT NULL,
-    pricing_version TEXT NOT NULL
+    pricing_version TEXT NOT NULL,
+    parser_version  TEXT
 );
 CREATE TABLE IF NOT EXISTS events (
     session_id   TEXT NOT NULL,
@@ -55,7 +56,8 @@ COLUMNS = (
 )
 
 
-SESSION_COLUMNS = ("session_id", "source", "path", "title", "first_ts", "last_ts", "ingested_at", "pricing_version")
+SESSION_COLUMNS = ("session_id", "source", "path", "title", "first_ts", "last_ts", "ingested_at", "pricing_version",
+                   "parser_version")
 
 
 def open_db(path: Path | str) -> sqlite3.Connection:
@@ -63,11 +65,14 @@ def open_db(path: Path | str) -> sqlite3.Connection:
     conn = sqlite3.connect(str(Path(path).expanduser()), timeout=30)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    if "parser_version" not in {r["name"] for r in conn.execute("PRAGMA table_info(sessions)")}:
+        conn.execute("ALTER TABLE sessions ADD COLUMN parser_version TEXT")     # stores from before 2026-12-30
     return conn
 
 
 def ingest(conn: sqlite3.Connection, events: Iterable[Event], path: str | None = None,
-           title: str | None = None, ingested_at: float | None = None) -> int:
+           title: str | None = None, ingested_at: float | None = None,
+           parser_version: str | None = None) -> int:
     """Insert or replace a session's events.  Returns the number stored."""
     events = list(events)
     if not events:
@@ -95,6 +100,7 @@ def ingest(conn: sqlite3.Connection, events: Iterable[Event], path: str | None =
                 session_id, source, path, title,
                 ts_values[0] if ts_values else None, ts_values[-1] if ts_values else None,
                 time.time() if ingested_at is None else ingested_at, pricing.PRICING_VERSION,
+                parser_version,
             ),
         )
     return len(rows)

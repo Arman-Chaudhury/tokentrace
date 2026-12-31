@@ -66,6 +66,7 @@ No runtime dependencies. Python 3.11 or newer.
 | `tokentrace report <target>` | Text report. `--format json` for the full tree, `--format html --out r.html` for a page with a context-growth chart and a collapsible attribution tree |
 | `tokentrace check <target>` | Findings only. Exit code 1 if any finding is error-level, so it can gate a script |
 | `tokentrace sync` | Copy every new or changed session into the database. `--import-db FILE` first merges in another tokentrace database |
+| `tokentrace context [<target>]` | What filled the context and what carrying each piece cost: tool output, replies, instruction files, tool definitions, skill list. `--all` adds up every session, `--since` limits it to recent ones |
 | `tokentrace ingest <target>...` | Store only the sessions you name |
 | `tokentrace totals` | Per-day, per-model tokens and cost from the database |
 | `tokentrace dashboard [--open]` | Sync every session on the machine into the SQLite store, then write a static dashboard: spend per day by model, a flow diagram of cost from models through activities to tools, token mix, a sessions table linking to a full report page per session, tools and recurring findings across sessions. No server, no JavaScript dependencies |
@@ -120,6 +121,26 @@ notify = true
 3. An API call's tokens and cost are split equally among the tool calls it emitted. Calls that emitted no tool land in a `reasoning` leaf for that turn. Everything rolls up, so inclusive numbers at every level sum to the session total. A check enforces this.
 4. Cost uses a **versioned list-price table** (`pricing.py`). The version is stored with every ingest so historic sessions can be recomputed when prices change. Unknown models are counted at $0 and flagged. Cache writes are priced by TTL: 1.25x input for 5-minute writes and 2x input for 1-hour writes. Claude Code writes almost all of its cache with the 1-hour TTL, so pricing every write at the 5-minute rate understates a session by roughly a sixth.
 
+### What fills the context
+
+The tree says which step spent the money. `tokentrace context` says what the model was re-reading, and what each piece cost for as long as it stayed. Every API call pays for its whole prompt again, so a file read early in a long session is paid for on every later call.
+
+```
+$ tokentrace context --all --since 2026-12-01 --rows 3
+
+16 sessions since 2026-12-01: $200.79 estimated
+
+CONTEXT COST  (every call pays for its whole prompt again; 91% of input cost itemized)
+  what                        ~tokens in  entering  carrying     total  share
+  replies and thinking         1,933,579    $14.05    $26.74    $40.79    20%
+  tool output                  2,546,308    $15.60    $24.93    $40.53    20%
+  images and documents           788,680     $5.61     $9.58    $15.19     8%
+  ...
+  (generating output)                                           $42.86    21%
+```
+
+The API reports the exact prompt size of every call. The growth since the previous call is divided among the pieces of text that arrived in between, in proportion to their size, and each call's input cost is laid over the pieces in prompt order: cache reads at the front, then cache writes, then fresh input. The pieces therefore add up to the real cost, and a check fails if they don't. Growth that the recorded text can't explain is shown as `not itemized`. Claude Code 2.1.302 and later record the system prompt, tool definitions, and instruction files. In older sessions those show up as `not itemized`. tokentrace stores their sizes and names, not their text.
+
 ### Checks
 
 | Code | Meaning |
@@ -132,7 +153,7 @@ notify = true
 | `compaction` | The context was summarized; pre and post sizes |
 | `tool_use_without_result`, `result_without_tool_use`, `api_call_without_usage`, `unlinked_subagent`, `unknown_model_price` | Parser gaps or data gaps that lower confidence in the numbers |
 | `borrowed_model_price` | A model without a price of its own was charged at an older version's rate. Says which one and how much of the cost depends on it |
-| `tree_mismatch`, `child_exceeds_parent` | Internal invariants. These should never fire; if they do, the report is wrong |
+| `tree_mismatch`, `child_exceeds_parent`, `context_cost_mismatch` | Internal invariants. These should never fire; if they do, the report is wrong |
 | `unrecorded_source_usage` | The source counts more tokens than the transcript on some field while being at least as large on every field. Claude Code makes calls on the same model that never appear as messages (compaction summaries, away summaries, classifier and advisor calls). Billed, but not attributable to a step. The parser counting more than the source stays a `token_mismatch` error, since that is what a parser bug looks like |
 | `token_mismatch`, `cost_mismatch`, `unattributable_model`, `model_missing_in_source`, `model_attribution_drift`, `reconciliation` | Comparison with Claude Code's own `cost-state` totals. Models that appear only in the source totals (title generation on Haiku, for example) are listed as unattributable rather than treated as errors |
 
@@ -145,6 +166,8 @@ notify = true
 | Clear or compact before a long break | free | Each expired-cache resume, as if it had started again from the session's base context |
 | Keep the model and the prompt prefix fixed | free | The rewrites recorded as `cache_break`, apart from compactions |
 | Trim large tool output | free | Each result over 4,000 tokens cut to 1,000. The tokens saved are paid once as a cache write and again as a read on every later call until the context shrinks |
+| Disconnect MCP servers you are not using | free | What it cost to carry the tool definitions and instructions of servers whose tools were never called |
+| Shorten long instruction and memory files | tradeoff | Half the cost of carrying each CLAUDE.md or memory file over 2,000 tokens |
 | Compact when the context passes 200k | tradeoff | The main thread replayed with a /compact each time it crosses `--cap`. The cost of each compaction (one full read, a summary, a fresh write) is subtracted |
 | Use a cheaper model for routine turns | tradeoff | The same calls priced one tier down (Fable to Opus 5.5, Opus to Sonnet 5.5) |
 
