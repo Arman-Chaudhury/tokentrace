@@ -1,6 +1,7 @@
 """Versioned price table.
 
-Prices are USD per million tokens, Anthropic first-party API list prices.
+Prices are USD per million tokens, Anthropic first-party API list prices, from
+https://platform.claude.com/docs/en/about-claude/pricing (read 2026-12-30).
 ``PRICING_VERSION`` is stored alongside every computed cost so old reports can
 be recomputed when the table changes.  Cache-write and cache-read rates that
 Anthropic has not published per model use the standard multipliers
@@ -14,9 +15,9 @@ share of an event's ``cache_write_tokens`` in ``payload["cache_write_1h_tokens"]
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-PRICING_VERSION = "2026-11-08"
+PRICING_VERSION = "2026-12-30"
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,8 @@ class Price:
     cache_write: float                 # 5-minute TTL write
     cache_write_1h: float = 0.0        # 1-hour TTL write
     assumed_cache: bool = False
+    long_over: int | None = None       # prompts above this many tokens use ``long`` instead
+    long: "Price | None" = None
 
 
 def _std(inp: float, out: float, cache_read: float | None = None) -> Price:
@@ -43,20 +46,26 @@ def _std(inp: float, out: float, cache_read: float | None = None) -> Price:
 # Keys are model-id prefixes.  Lookup strips "[1m]" and trailing date suffixes
 # and then tries progressively shorter dash-separated prefixes.
 PRICES: dict[str, Price] = {
+    "claude-fable-5-2": _std(8.00, 40.00, cache_read=0.20),
+    "claude-mythos-5-2": _std(8.00, 40.00, cache_read=0.20),
     "claude-fable-5-1": _std(10.00, 50.00, cache_read=0.25),
     "claude-mythos-5-1": _std(10.00, 50.00, cache_read=0.25),
     "claude-fable-5": _std(10.00, 50.00),
+    "claude-opus-5-6": _std(4.00, 20.00, cache_read=0.20),
     "claude-opus-5-5": _std(4.00, 20.00, cache_read=0.20),
     "claude-opus-5": _std(5.00, 25.00),
     "claude-opus-4-8": _std(5.00, 25.00),
     "claude-opus-4-7": _std(5.00, 25.00),
     "claude-opus-4-6": _std(5.00, 25.00),
     "claude-opus-4-5": _std(5.00, 25.00),
-    "claude-sonnet-5-5": _std(2.00, 10.00, cache_read=0.20),
+    "claude-sonnet-5-6": _std(2.00, 10.00, cache_read=0.10),
+    "claude-sonnet-5-5": _std(2.00, 10.00, cache_read=0.10),
     "claude-sonnet-5": _std(2.00, 10.00),
     "claude-sonnet-4-6": _std(3.00, 15.00),
     "claude-sonnet-4-5": _std(3.00, 15.00),
-    "claude-haiku-5-5": _std(0.10, 0.50),
+    # The only current model priced by prompt length: 5x above 100k tokens.
+    "claude-haiku-5-5": replace(_std(0.10, 0.50, cache_read=0.01), long_over=100_000,
+                                long=_std(0.50, 2.50, cache_read=0.05)),
     "claude-haiku-4-5": _std(1.00, 5.00),
 }
 
@@ -76,17 +85,34 @@ def normalize_model(model: str | None) -> str:
     return "-".join(parts)
 
 
-def lookup(model: str | None) -> Price | None:
-    if model in FREE_MODELS:
-        return Price(0, 0, 0, 0)
-    key = normalize_model(model)
-    parts = key.split("-")
+def priced_as(model: str | None) -> str | None:
+    """The table row used for ``model``: its own id, or the closest shorter prefix."""
+    parts = normalize_model(model).split("-")
     while parts:
         cand = "-".join(parts)
         if cand in PRICES:
-            return PRICES[cand]
+            return cand
         parts.pop()
     return None
+
+
+def borrowed_from(model: str | None) -> str | None:
+    """The older model whose price stands in for ``model``, or None when it has its own row.
+
+    A point release (``claude-opus-5-7``) falls back to the row of its base
+    version (``claude-opus-5``), which can be well off.
+    """
+    if model in FREE_MODELS:
+        return None
+    row = priced_as(model)
+    return row if row is not None and row != normalize_model(model) else None
+
+
+def lookup(model: str | None) -> Price | None:
+    if model in FREE_MODELS:
+        return Price(0, 0, 0, 0)
+    row = priced_as(model)
+    return PRICES[row] if row is not None else None
 
 
 def cost_usd(model: str | None, input_tokens: int, cache_read: int, cache_write: int, output: int,
@@ -94,11 +120,14 @@ def cost_usd(model: str | None, input_tokens: int, cache_read: int, cache_write:
     """Return the USD cost, or None when the model is not in the table.
 
     ``cache_write`` is the total written; ``cache_write_1h`` is the part of it
-    written with the 1-hour TTL (priced higher).
+    written with the 1-hour TTL (priced higher).  Pass one call at a time: a
+    model priced by prompt length needs the size of each prompt, not a sum.
     """
     p = lookup(model)
     if p is None:
         return None
+    if p.long is not None and input_tokens + cache_read + cache_write > (p.long_over or 0):
+        p = p.long
     cache_write_1h = min(max(cache_write_1h, 0), cache_write)
     return (
         input_tokens * p.input

@@ -112,7 +112,12 @@ def sessions(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 def daily_totals(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    """Tokens and estimated cost per UTC day and model, the seed of a dashboard."""
+    """Tokens and estimated cost per UTC day and model, the seed of a dashboard.
+
+    Cost is computed per call and then summed, because some models are priced
+    by the length of each prompt.
+    """
+    conn.create_function("call_cost", 6, pricing.cost_usd, deterministic=True)
     rows = conn.execute(
         """
         SELECT substr(ts, 1, 10) AS day, source, model,
@@ -121,19 +126,13 @@ def daily_totals(conn: sqlite3.Connection) -> list[dict[str, Any]]:
                SUM(cache_read_tokens) AS cache_read_tokens,
                SUM(cache_write_tokens) AS cache_write_tokens,
                SUM(output_tokens) AS output_tokens,
-               SUM(COALESCE(json_extract(payload, '$.cache_write_1h_tokens'), 0)) AS cache_write_1h_tokens
+               SUM(COALESCE(json_extract(payload, '$.cache_write_1h_tokens'), 0)) AS cache_write_1h_tokens,
+               SUM(call_cost(model, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens,
+                             COALESCE(json_extract(payload, '$.cache_write_1h_tokens'), 0))) AS cost_usd
         FROM events
         WHERE kind = 'api_call' AND ts != ''
         GROUP BY day, source, model
         ORDER BY day DESC, model
         """
     ).fetchall()
-    out = []
-    for r in rows:
-        d = dict(r)
-        d["cost_usd"] = pricing.cost_usd(
-            d["model"], d["input_tokens"], d["cache_read_tokens"], d["cache_write_tokens"], d["output_tokens"],
-            d["cache_write_1h_tokens"] or 0,
-        )
-        out.append(d)
-    return out
+    return [dict(r) for r in rows]

@@ -112,6 +112,7 @@ notify = true
 | `context_jump` | Context grew by more than 30k tokens in one step |
 | `compaction` | The context was summarized; pre and post sizes |
 | `tool_use_without_result`, `result_without_tool_use`, `api_call_without_usage`, `unlinked_subagent`, `unknown_model_price` | Parser gaps or data gaps that lower confidence in the numbers |
+| `borrowed_model_price` | A model without a price of its own was charged at an older version's rate. Says which one and how much of the cost depends on it |
 | `tree_mismatch`, `child_exceeds_parent` | Internal invariants. These should never fire; if they do, the report is wrong |
 | `unrecorded_source_usage` | The source counts more tokens than the transcript on some field while being at least as large on every field. Claude Code makes calls on the same model that never appear as messages (compaction summaries, away summaries, classifier and advisor calls). Billed, but not attributable to a step. The parser counting more than the source stays a `token_mismatch` error, since that is what a parser bug looks like |
 | `token_mismatch`, `cost_mismatch`, `unattributable_model`, `model_missing_in_source`, `model_attribution_drift`, `reconciliation` | Comparison with Claude Code's own `cost-state` totals. Models that appear only in the source totals (title generation on Haiku, for example) are listed as unattributable rather than treated as errors |

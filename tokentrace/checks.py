@@ -276,6 +276,16 @@ def sanity(events: list[Event], attr: Attribution) -> list[Finding]:
                            f"no price for model(s) {', '.join(attr.unknown_models)}; their cost is counted as $0",
                            {"models": attr.unknown_models}))
 
+    borrowed = {m: pricing.borrowed_from(m) for m in attr.models}
+    borrowed = {m: row for m, row in borrowed.items() if row}
+    if borrowed:
+        spent = sum(attr.models[m]["cost_usd"] for m in borrowed)
+        pairs = ", ".join(f"{m} (priced as {row})" for m, row in sorted(borrowed.items()))
+        out.append(Finding("warn", "borrowed_model_price",
+                           f"no price of its own for {pairs}; ${spent:,.2f} of this session's cost may be off. "
+                           f"Add the model to pricing.py (table version {pricing.PRICING_VERSION})",
+                           {"models": borrowed, "cost_usd": spent}))
+
     # Tree invariant: inclusive numbers must equal the sum of events.
     tree_total = attr.tree.usage.total
     ev_total = attr.totals.total

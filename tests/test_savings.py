@@ -114,7 +114,7 @@ def test_fixture_session_gets_ranked_tips(session_path):
     kinds = [t.kind for t in tips]
     assert kinds == sorted(kinds, key=lambda k: k != "free")         # free wins first
     model_tip = next(t for t in tips if t.code == "cheaper_model")
-    assert model_tip.data["models"] == {MODEL: "claude-sonnet-5-5"}
+    assert model_tip.data["models"] == {MODEL: "claude-sonnet-5-6"}
     assert 0 < model_tip.saved_usd < model_tip.data["actual_usd"]
     assert all(t.fix and t.evidence and t.saved_usd >= 0.01 for t in tips)
 

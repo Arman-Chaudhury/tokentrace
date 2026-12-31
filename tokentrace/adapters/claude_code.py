@@ -216,7 +216,10 @@ def _parse_file(path: Path, session_id: str, agent_id: str | None, parent_tool_u
                         fp = tur.get("filePath") or (tur.get("file") or {}).get("filePath")
                         if fp:
                             payload["file_path"] = fp
-                        if "stdout" in tur:
+                        # Long output is saved to a file and the model gets a short preview, so
+                        # the block's own text is what entered the context. Fall back to stdout
+                        # only when the block is empty.
+                        if "stdout" in tur and not text:
                             payload["chars"] = len(tur.get("stdout") or "") + len(tur.get("stderr") or "")
                         if tur.get("backgroundTaskId"):
                             payload["background"] = True
