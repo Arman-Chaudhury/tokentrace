@@ -237,3 +237,20 @@ def test_cli_report_json_and_check(session_path, projects_root, tmp_path, capsys
     assert "fixture session" in capsys.readouterr().out
     assert cli.main(["--root", str(projects_root), "totals", "--db", str(tmp_path / "c.db")]) == 0
     assert cli.main(["--root", str(projects_root), "report", "nope"]) == 2
+
+
+def test_result_size_is_what_the_model_saw(tmp_path):
+    from conftest import SESSION, _assistant, _tool_result, _usage, _user_text
+    proj = tmp_path / "-p"
+    proj.mkdir()
+    lines = [
+        _user_text("2026-10-15T12:00:00.000Z", "run it", "u1"),
+        _assistant("2026-10-15T12:00:01.000Z", "m1", [{"type": "tool_use", "id": "t1", "name": "Bash",
+                                                       "input": {"command": "cat big"}}], _usage(1, 0, 0, 1), "a1"),
+        _tool_result("2026-10-15T12:00:02.000Z", "t1", "Output too large. Preview: " + "x" * 2000, "u2",
+                     tur={"stdout": "x" * 30_000, "stderr": ""}),
+    ]
+    path = proj / f"{SESSION}.jsonl"
+    path.write_text("\n".join(json.dumps(x) for x in lines) + "\n")
+    result = next(e for e in claude_code.parse_session(path) if e.kind == "tool_result")
+    assert result.payload["chars"] == 2027
