@@ -139,6 +139,14 @@ def fill_cost_state(main: Path, model_usage: dict, total_cost: float, start_ms: 
     main.write_text("\n".join(out) + "\n")
 
 
+@pytest.fixture(autouse=True)
+def own_home(tmp_path_factory, monkeypatch) -> Path:
+    """Keep every test away from the real database."""
+    home = tmp_path_factory.mktemp("tokentrace-home")
+    monkeypatch.setenv("TOKENTRACE_HOME", str(home))
+    return home
+
+
 @pytest.fixture
 def session_path(tmp_path: Path) -> Path:
     return build_session(tmp_path)

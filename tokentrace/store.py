@@ -55,15 +55,19 @@ COLUMNS = (
 )
 
 
+SESSION_COLUMNS = ("session_id", "source", "path", "title", "first_ts", "last_ts", "ingested_at", "pricing_version")
+
+
 def open_db(path: Path | str) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(path))
+    Path(path).expanduser().parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(Path(path).expanduser()), timeout=30)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
     return conn
 
 
 def ingest(conn: sqlite3.Connection, events: Iterable[Event], path: str | None = None,
-           title: str | None = None) -> int:
+           title: str | None = None, ingested_at: float | None = None) -> int:
     """Insert or replace a session's events.  Returns the number stored."""
     events = list(events)
     if not events:
@@ -85,14 +89,20 @@ def ingest(conn: sqlite3.Connection, events: Iterable[Event], path: str | None =
             f"INSERT INTO events ({', '.join(COLUMNS)}) VALUES ({', '.join('?' * len(COLUMNS))})", rows
         )
         conn.execute(
-            "INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            f"INSERT OR REPLACE INTO sessions ({', '.join(SESSION_COLUMNS)}) "
+            f"VALUES ({', '.join('?' * len(SESSION_COLUMNS))})",
             (
                 session_id, source, path, title,
                 ts_values[0] if ts_values else None, ts_values[-1] if ts_values else None,
-                time.time(), pricing.PRICING_VERSION,
+                time.time() if ingested_at is None else ingested_at, pricing.PRICING_VERSION,
             ),
         )
     return len(rows)
+
+
+def call_count(conn: sqlite3.Connection, session_id: str) -> int:
+    return conn.execute("SELECT COUNT(*) FROM events WHERE session_id = ? AND kind = 'api_call'",
+                        (session_id,)).fetchone()[0]
 
 
 def load_events(conn: sqlite3.Connection, session_id: str) -> list[Event]:

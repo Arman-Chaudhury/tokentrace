@@ -3,8 +3,9 @@
     tokentrace sessions                      list Claude Code sessions on this machine
     tokentrace report <target> [--format]    per-step attribution report for one session
     tokentrace check <target>                findings only; exit 1 on any error-level finding
-    tokentrace ingest <target>... --db FILE  store events in SQLite for later cross-session queries
-    tokentrace totals --db FILE              per-day, per-model totals from the database
+    tokentrace sync                          copy every session into the permanent database
+    tokentrace ingest <target>...            store chosen sessions in the database
+    tokentrace totals                        per-day, per-model totals from the database
     tokentrace watch [<target>]              follow a live session: cost per turn, budget and cache-expiry alerts
     tokentrace dashboard [--open]            sync all sessions into SQLite and build the HTML dashboard
     tokentrace savings [<target>] [--all]    concrete ways to lower cost, each with an estimated saving
@@ -20,7 +21,8 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, attribution, budget, checks, dashboard, report, savings, store, watch
+from . import __version__, attribution, budget, checks, dashboard, paths, report, savings, store, watch
+from . import sync as syncing
 from .adapters import claude_code
 
 
@@ -76,6 +78,25 @@ def cmd_check(args: argparse.Namespace) -> int:
     return 1 if any(f.severity == "error" for f in findings) else 0
 
 
+def cmd_sync(args: argparse.Namespace) -> int:
+    conn = store.open_db(args.db)
+    if args.import_db:
+        copied, skipped = syncing.import_db(conn, args.import_db)
+        print(f"imported {copied} sessions from {args.import_db} ({skipped} with nothing new)")
+    res = syncing.sync(conn, args.root)
+    if not args.quiet:
+        rows = store.sessions(conn)
+        first = min((r["first_ts"] for r in rows if r["first_ts"]), default="")[:10]
+        print(_sync_line(res))
+        print(f"{args.db}: {len(rows)} sessions" + (f" since {first}" if first else ""))
+    return 0
+
+
+def _sync_line(r: syncing.Result) -> str:
+    merged = f", {r.merged} merged with calls the file no longer has" if r.merged else ""
+    return f"synced {r.stored} new or changed sessions ({r.unchanged} unchanged{merged})"
+
+
 def cmd_ingest(args: argparse.Namespace) -> int:
     conn = store.open_db(args.db)
     total = 0
@@ -115,8 +136,7 @@ def cmd_watch(args: argparse.Namespace) -> int:
 def cmd_dashboard(args: argparse.Namespace) -> int:
     conn = store.open_db(args.db)
     if args.sync:
-        done, skipped = dashboard.sync(conn, args.root)
-        print(f"synced {done} new or changed sessions ({skipped} unchanged)", file=sys.stderr)
+        print(_sync_line(syncing.sync(conn, args.root)), file=sys.stderr)
     index = dashboard.build(conn, args.out, session_limit=args.sessions, days=args.days,
                             per_session=not args.no_session_pages)
     print(f"wrote {index}", file=sys.stderr)
@@ -144,7 +164,7 @@ def cmd_savings(args: argparse.Namespace) -> int:
 def _savings_all(args: argparse.Namespace) -> int:
     conn = store.open_db(args.db)
     if args.sync:
-        dashboard.sync(conn, args.root)
+        syncing.sync(conn, args.root)
     per_session = []
     total = 0.0
     for s in store.sessions(conn):
@@ -167,6 +187,10 @@ def _savings_all(args: argparse.Namespace) -> int:
         print(f"              {r['fix']}\n")
     print("Run 'tokentrace savings <session>' for the evidence behind one session's numbers.")
     return 0
+
+
+def _db_arg(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--db", default=str(paths.db_path()), help="SQLite database (default %(default)s)")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -196,13 +220,19 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("target")
     c.set_defaults(fn=cmd_check)
 
+    y = sub.add_parser("sync", help="copy new and changed sessions into the database")
+    _db_arg(y)
+    y.add_argument("--import-db", metavar="FILE", help="first copy in the sessions of another tokentrace database")
+    y.add_argument("--quiet", action="store_true", help="print nothing on success")
+    y.set_defaults(fn=cmd_sync)
+
     i = sub.add_parser("ingest", help="store sessions in SQLite")
     i.add_argument("targets", nargs="+")
-    i.add_argument("--db", required=True)
+    _db_arg(i)
     i.set_defaults(fn=cmd_ingest)
 
     t = sub.add_parser("totals", help="per-day, per-model totals from the database")
-    t.add_argument("--db", required=True)
+    _db_arg(t)
     t.add_argument("--json", action="store_true")
     t.set_defaults(fn=cmd_totals)
 
@@ -224,7 +254,7 @@ def build_parser() -> argparse.ArgumentParser:
     v = sub.add_parser("savings", help="ways to lower cost, with estimated savings")
     v.add_argument("target", nargs="?", default="latest")
     v.add_argument("--all", action="store_true", help="add up tips across every session in the database")
-    v.add_argument("--db", default="reports/usage.db", help="SQLite store for --all (default reports/usage.db)")
+    _db_arg(v)
     v.add_argument("--no-sync", dest="sync", action="store_false", help="with --all, skip scanning for new sessions")
     v.add_argument("--cap", type=int, default=200_000,
                    help="context size at which the long-context tip simulates a /compact (default 200000)")
@@ -232,8 +262,8 @@ def build_parser() -> argparse.ArgumentParser:
     v.set_defaults(fn=cmd_savings)
 
     d = sub.add_parser("dashboard", help="build a static HTML dashboard over the SQLite store")
-    d.add_argument("--db", default="reports/usage.db", help="SQLite store (default reports/usage.db)")
-    d.add_argument("--out", default="reports/dashboard", help="output directory (default reports/dashboard)")
+    _db_arg(d)
+    d.add_argument("--out", default=str(paths.dashboard_dir()), help="output directory (default %(default)s)")
     d.add_argument("--sessions", type=int, default=60, help="most recent sessions to include")
     d.add_argument("--days", type=int, default=45, help="days shown in the spend chart")
     d.add_argument("--no-sync", dest="sync", action="store_false",

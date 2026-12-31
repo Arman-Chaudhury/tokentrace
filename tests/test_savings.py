@@ -165,9 +165,9 @@ def test_cli_savings(projects_root, tmp_path, capsys):
 
 
 def test_sync_reingests_rows_from_an_older_price_table(projects_root, tmp_path):
-    from tokentrace import dashboard
+    from tokentrace import sync as syncing
     conn = store.open_db(tmp_path / "v.db")
-    assert dashboard.sync(conn, projects_root) == (1, 0)
-    assert dashboard.sync(conn, projects_root) == (0, 1)
+    assert syncing.sync(conn, projects_root).stored == 1
+    assert syncing.sync(conn, projects_root).unchanged == 1
     conn.execute("UPDATE sessions SET pricing_version = 'old'")
-    assert dashboard.sync(conn, projects_root) == (1, 0)
+    assert syncing.sync(conn, projects_root).stored == 1
