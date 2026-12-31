@@ -5,7 +5,7 @@
     tokentrace check <target>                findings only; exit 1 on any error-level finding
     tokentrace ingest <target>... --db FILE  store events in SQLite for later cross-session queries
     tokentrace totals --db FILE              per-day, per-model totals from the database
-    tokentrace watch [<target>]              follow a live session, one line per turn as it runs
+    tokentrace watch [<target>]              follow a live session: cost per turn, budget and cache-expiry alerts
     tokentrace dashboard [--open]            sync all sessions into SQLite and build the HTML dashboard
     tokentrace savings [<target>] [--all]    concrete ways to lower cost, each with an estimated saving
 
@@ -20,7 +20,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, attribution, checks, dashboard, report, savings, store, watch
+from . import __version__, attribution, budget, checks, dashboard, report, savings, store, watch
 from .adapters import claude_code
 
 
@@ -104,7 +104,12 @@ def cmd_totals(args: argparse.Namespace) -> int:
 
 
 def cmd_watch(args: argparse.Namespace) -> int:
-    return watch.watch(args.target, root=args.root, interval=args.interval, once=args.once)
+    limits = None
+    if args.alerts:
+        limits = budget.from_sources(budget.load_config(args.config), session_usd=args.session_budget,
+                                     day_usd=args.day_budget, warn_at=args.warn_at,
+                                     notify=True if args.notify else None)
+    return watch.watch(args.target, root=args.root, interval=args.interval, once=args.once, limits=limits)
 
 
 def cmd_dashboard(args: argparse.Namespace) -> int:
@@ -205,6 +210,15 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("target", nargs="?", default="latest")
     w.add_argument("--interval", type=float, default=2.0, help="seconds between checks for new transcript lines")
     w.add_argument("--once", action="store_true", help="print the current state and exit")
+    w.add_argument("--session-budget", type=float, metavar="USD", help="warn as this session nears and passes USD")
+    w.add_argument("--day-budget", type=float, metavar="USD",
+                   help="warn as today's spend across all sessions nears and passes USD")
+    w.add_argument("--warn-at", type=float, metavar="FRACTION",
+                   help="fraction of a budget that triggers the first warning (default 0.8)")
+    w.add_argument("--notify", action="store_true", help="also show alerts as macOS notifications")
+    w.add_argument("--no-alerts", dest="alerts", action="store_false",
+                   help="turn off budget and cache-expiry alerts")
+    w.add_argument("--config", help=f"config file with a [budget] table (default {budget.CONFIG_PATH})")
     w.set_defaults(fn=cmd_watch)
 
     v = sub.add_parser("savings", help="ways to lower cost, with estimated savings")

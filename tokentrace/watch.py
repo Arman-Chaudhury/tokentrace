@@ -12,9 +12,9 @@ import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, Callable, TextIO
 
-from . import attribution, checks
+from . import attribution, budget, checks
 from .adapters import claude_code
 from .schema import Event
 
@@ -110,15 +110,30 @@ def _mtime(main: Path) -> float:
     return latest
 
 
+def _emit_alerts(monitor: budget.Monitor | None, events: list[Event], out: TextIO) -> None:
+    if monitor is None:
+        return
+    for a in monitor.check(events):
+        print(f"         $$ {a.code}: {a.message}", file=out, flush=True)
+        if monitor.budget.notify:
+            budget.notify(a)
+
+
 def watch(target: str, root: Path | str | None = None, interval: float = 2.0, once: bool = False,
-          out: TextIO | None = None) -> int:
+          out: TextIO | None = None, limits: budget.Budget | None = None,
+          clock: Callable[[], float] = time.time) -> int:
     out = out or sys.stdout
-    main = claude_code.resolve_session(target, root or claude_code.DEFAULT_ROOT)
+    root = root or claude_code.DEFAULT_ROOT
+    main = claude_code.resolve_session(target, root)
     events = claude_code.parse_session(main)
     cur = take_snapshot(events)
     print(header(cur), file=out, flush=True)
+    monitor = budget.Monitor(limits, root, cur.session_id, clock=clock) if limits is not None else None
+    if monitor is not None:
+        print(budget.status_line(monitor.status(events), limits), file=out, flush=True)
     for f in cur.findings[-3:]:
         print(f"          ! {f.code}: {f.message}", file=out, flush=True)
+    _emit_alerts(monitor, events, out)
     if once:
         return 0
     last_mtime = _mtime(main)
@@ -126,17 +141,18 @@ def watch(target: str, root: Path | str | None = None, interval: float = 2.0, on
         while True:
             time.sleep(interval)
             m = _mtime(main)
-            if m == last_mtime:
-                continue
-            last_mtime = m
-            try:
-                events = claude_code.parse_session(main)
-            except OSError:
-                continue
-            nxt = take_snapshot(events)
-            for line in diff_lines(cur, nxt):
-                print(line, file=out, flush=True)
-            cur = nxt
+            if m != last_mtime:
+                last_mtime = m
+                try:
+                    events = claude_code.parse_session(main)
+                except OSError:
+                    continue
+                nxt = take_snapshot(events)
+                for line in diff_lines(cur, nxt):
+                    print(line, file=out, flush=True)
+                cur = nxt
+            # idle time keeps moving even when the transcript does not
+            _emit_alerts(monitor, events, out)
     except KeyboardInterrupt:
         print(f"\nstopped: {len(cur.turns)} turns, {cur.calls} calls, ${cur.total_cost_usd:,.2f}", file=out)
         return 0

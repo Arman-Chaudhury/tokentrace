@@ -167,10 +167,11 @@ def cache_rewarms(events: list[Event], th: Thresholds) -> list[Finding]:
                 "rewritten_tokens": rewritten, "agent_id": e.agent_id or "main", "turn": e.turn,
                 "model": e.model, "extra_cost_usd": cost}
         if gap >= ttl:
+            lifetime = "1 hour" if ttl >= 3600 else f"{ttl / 60:.0f} minutes"
             out.append(Finding(
                 "info", "cache_rewarm",
                 f"{rewritten:,} tokens re-written to cache after a {_fmt_gap(gap)} gap "
-                f"(cache lifetime {_fmt_gap(ttl)}; {where}){money}",
+                f"(cache lifetime {lifetime}; {where}){money}",
                 data,
             ))
             continue
