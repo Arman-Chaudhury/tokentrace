@@ -15,7 +15,7 @@ share of an event's ``cache_write_tokens`` in ``payload["cache_write_1h_tokens"]
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 PRICING_VERSION = "2026-12-30"
 
@@ -28,6 +28,8 @@ class Price:
     cache_write: float                 # 5-minute TTL write
     cache_write_1h: float = 0.0        # 1-hour TTL write
     assumed_cache: bool = False
+    long_over: int | None = None       # prompts above this many tokens use ``long`` instead
+    long: "Price | None" = None
 
 
 def _std(inp: float, out: float, cache_read: float | None = None) -> Price:
@@ -61,7 +63,9 @@ PRICES: dict[str, Price] = {
     "claude-sonnet-5": _std(2.00, 10.00),
     "claude-sonnet-4-6": _std(3.00, 15.00),
     "claude-sonnet-4-5": _std(3.00, 15.00),
-    "claude-haiku-5-5": _std(0.10, 0.50),
+    # The only current model priced by prompt length: 5x above 100k tokens.
+    "claude-haiku-5-5": replace(_std(0.10, 0.50, cache_read=0.01), long_over=100_000,
+                                long=_std(0.50, 2.50, cache_read=0.05)),
     "claude-haiku-4-5": _std(1.00, 5.00),
 }
 
@@ -99,11 +103,14 @@ def cost_usd(model: str | None, input_tokens: int, cache_read: int, cache_write:
     """Return the USD cost, or None when the model is not in the table.
 
     ``cache_write`` is the total written; ``cache_write_1h`` is the part of it
-    written with the 1-hour TTL (priced higher).
+    written with the 1-hour TTL (priced higher).  Pass one call at a time: a
+    model priced by prompt length needs the size of each prompt, not a sum.
     """
     p = lookup(model)
     if p is None:
         return None
+    if p.long is not None and input_tokens + cache_read + cache_write > (p.long_over or 0):
+        p = p.long
     cache_write_1h = min(max(cache_write_1h, 0), cache_write)
     return (
         input_tokens * p.input
