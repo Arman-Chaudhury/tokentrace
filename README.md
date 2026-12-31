@@ -67,6 +67,7 @@ No runtime dependencies. Python 3.11 or newer.
 | `tokentrace check <target>` | Findings only. Exit code 1 if any finding is error-level, so it can gate a script |
 | `tokentrace sync` | Copy every new or changed session into the database. `--import-db FILE` first merges in another tokentrace database |
 | `tokentrace context [<target>]` | What filled the context and what carrying each piece cost: tool output, replies, instruction files, tool definitions, skill list. `--all` adds up every session, `--since` limits it to recent ones |
+| `tokentrace compare <date>` | Waste per $100 spent before and after a day you changed something, with a 95% interval so you can tell a real change from chance. `--from` and `--to` limit the days |
 | `tokentrace ingest <target>...` | Store only the sessions you name |
 | `tokentrace totals` | Per-day, per-model tokens and cost from the database |
 | `tokentrace dashboard [--open]` | Sync every session on the machine into the SQLite store, then write a static dashboard: spend per day by model, a flow diagram of cost from models through activities to tools, token mix, a sessions table linking to a full report page per session, tools and recurring findings across sessions. No server, no JavaScript dependencies |
@@ -189,7 +190,6 @@ If a Claude Code release changes any of this, the fixture-based tests fail befor
 
 ## Roadmap
 
-- Track whether habits change: free-savings waste per dollar spent, week over week, on the dashboard.
 - An effort tip in `savings`, using the effort level recorded on each call.
 - Publish to PyPI so `uvx tokentrace` works without cloning.
 - Reconciliation against the Anthropic usage API, not only the local `cost-state` (needs an Admin key).

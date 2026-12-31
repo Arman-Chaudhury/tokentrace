@@ -14,7 +14,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-from . import attribution, checks, context, pricing, report, savings, store, viz
+from . import attribution, checks, compare, context, pricing, report, savings, store, viz
 from .schema import Usage
 
 
@@ -22,7 +22,7 @@ def _esc(s: Any) -> str:
     return html.escape(str(s if s is not None else ""))
 
 
-def build(conn: sqlite3.Connection, out_dir: Path | str, session_limit: int = 60, days: int = 45,
+def build(conn: sqlite3.Connection, out_dir: Path | str, session_limit: int | None = None, days: int = 45,
           per_session: bool = True) -> Path:
     out = Path(out_dir)
     (out / "sessions").mkdir(parents=True, exist_ok=True)
@@ -35,6 +35,7 @@ def build(conn: sqlite3.Connection, out_dir: Path | str, session_limit: int = 60
     oversized_tokens = 0
     per_session_tips: list[tuple[str, list[savings.Tip]]] = []
     contexts: list[context.ContextCost] = []
+    measured: list[compare.Day] = []
     grand = Usage()
     grand_cost = 0.0
     calls = 0
@@ -48,6 +49,7 @@ def build(conn: sqlite3.Connection, out_dir: Path | str, session_limit: int = 60
         warn = sum(1 for f in findings if f.severity in ("warn", "error"))
         tips = savings.advise(events, attr, findings)
         ctx = context.build(events)
+        measured += compare.measure(events)
         if any(e.kind == "context" for e in events):      # older transcripts do not record the pieces
             contexts.append(ctx)
         per_session_tips.append((s["session_id"], tips))
@@ -102,7 +104,9 @@ def build(conn: sqlite3.Connection, out_dir: Path | str, session_limit: int = 60
     series = {m: [cost_by_day_model.get((day, m), 0.0) for day in day_list] for m in models}
 
     index = _render_index(sessions, grand, grand_cost, calls, day_list, series, by_model_tool, tool_rows,
-                          finding_counts, savings.summarize(per_session_tips), oversized_tokens, context.combine(contexts))
+                          finding_counts, savings.summarize(per_session_tips), oversized_tokens, context.combine(contexts),
+                          compare.weekly(measured),
+                          f" Only the newest {session_limit} of {len(rows)} sessions." if len(rows) > len(rows[:session_limit]) else "")
     (out / "index.html").write_text(index, encoding="utf-8")
     return out / "index.html"
 
@@ -118,8 +122,23 @@ def _fmt_dur(s: float | None) -> str:
     return report._fmt_dur(s)
 
 
+def _weekly_html(weeks) -> str:
+    if not weeks:
+        return '<p class="sub">No priced calls yet.</p>'
+    labels = [w.isoformat() for w, _ in weeks]
+    series = {name: [p.per_100(kind) for _, p in weeks] for kind, name in compare.KINDS.items()}
+    rows = "".join(
+        f"<tr><td>{label}</td><td class='n'>{p.sessions}</td><td class='n'>${p.total('cost'):,.2f}</td>"
+        + "".join(f"<td class='n'>${p.per_100(k):,.2f}</td>" for k in (*compare.KINDS, "waste")) + "</tr>"
+        for label, (_, p) in zip(labels, weeks))
+    heads = "".join(f'<th class="n">{_esc(n)}</th>' for n in (*compare.KINDS.values(), "total"))
+    return (viz.stacked_bars(labels, series, aria="Waste per 100 dollars spent, by week")
+            + '<details><summary>Numbers by week</summary><table><thead><tr><th>week of</th><th class="n">sessions</th>'
+            f'<th class="n">spend</th>{heads}</tr></thead><tbody>{rows}</tbody></table></details>')
+
+
 def _render_index(sessions, grand: Usage, grand_cost: float, calls: int, day_list, series, by_model_tool,
-                  tool_rows, finding_counts, tip_rows, oversized_tokens, ctx: context.ContextCost) -> str:
+                  tool_rows, finding_counts, tip_rows, oversized_tokens, ctx: context.ContextCost, weeks, scope: str = "") -> str:
     active_days = len([d for d in day_list if any(series[m][i] for m in series for i in [day_list.index(d)])])
     tiles = [
         ("Estimated spend", f"${grand_cost:,.2f}", f"{len(sessions)} sessions, price table {pricing.PRICING_VERSION}"),
@@ -182,7 +201,7 @@ def _render_index(sessions, grand: Usage, grand_cost: float, calls: int, day_lis
 <title>tokentrace dashboard</title><style>{report._CSS}</style></head>
 <body><main>
 <h1>tokentrace dashboard</h1>
-<div class="sub">generated {time.strftime('%Y-%m-%d %H:%M')} from the local SQLite store. Costs are list-price estimates.</div>
+<div class="sub">generated {time.strftime('%Y-%m-%d %H:%M')} from the local SQLite store. Costs are list-price estimates.{_esc(scope)}</div>
 <div class="tiles">{tiles_html}</div>
 
 <nav class="tabs">
@@ -202,6 +221,11 @@ def _render_index(sessions, grand: Usage, grand_cost: float, calls: int, day_lis
 </section>
 
 <section class="panel" id="savings">
+<h2>Waste per $100 spent, by week</h2>
+<p class="sub">Money paid for rewriting an expired cache, rewriting a cache after a model or prompt change, and carrying
+oversized tool output. Lower is better. Weeks with little spend jump around, so check the table before reading much into
+one bar. <code>tokentrace compare YYYY-MM-DD</code> tells you whether a change is more than chance.</p>
+{_weekly_html(weeks)}
 <h2>How to spend less</h2>
 <p class="sub">Each tip replays the recorded calls with one change and re-prices them, so every number is an upper
 bound. Free wins (about ${free_total:,.2f} here) do the same work for less; tradeoffs give something up, and the tip

@@ -149,8 +149,8 @@ def cache_breaks(findings: list[Finding]) -> Tip | None:
     )
 
 
-def oversized_output(events: list[Event], calls: list[Event]) -> Tip | None:
-    """Large tool results stay in context and are paid for on every later call."""
+def oversized_rows(events: list[Event], calls: list[Event]) -> list[dict[str, Any]]:
+    """Every large tool result with what trimming it would have saved."""
     by_agent: dict[str | None, list[Event]] = {}
     for e in calls:
         by_agent.setdefault(e.agent_id, []).append(e)
@@ -176,10 +176,16 @@ def oversized_output(events: list[Event], calls: list[Event]) -> Tip | None:
         cost = trimmed * (write + p.cache_read * (len(carried) - 1)) / 1e6
         use = uses.get(r.parent_id)
         rows.append({"tool": use.tool_name if use else "?", "label": _label(use), "tokens": tokens,
-                     "carried_calls": len(carried), "saved_usd": cost, "agent_id": r.agent_id or "main"})
+                     "carried_calls": len(carried), "saved_usd": cost, "ts": r.ts, "agent_id": r.agent_id or "main"})
+    rows.sort(key=lambda x: -x["saved_usd"])
+    return rows
+
+
+def oversized_output(events: list[Event], calls: list[Event]) -> Tip | None:
+    """Large tool results stay in context and are paid for on every later call."""
+    rows = oversized_rows(events, calls)
     if not rows:
         return None
-    rows.sort(key=lambda x: -x["saved_usd"])
     saved = sum(x["saved_usd"] for x in rows)
     top = rows[0]
     return Tip(

@@ -11,6 +11,7 @@
     tokentrace watch [<target>]              follow a live session: cost per turn, budget and cache-expiry alerts
     tokentrace statusline                    print a status bar line from Claude Code's JSON on stdin
     tokentrace dashboard [--open]            sync all sessions into SQLite and build the HTML dashboard
+    tokentrace compare <date>                waste per dollar before and after a day you changed something
     tokentrace savings [<target>] [--all]    concrete ways to lower cost, each with an estimated saving
 
 <target> is a transcript path, a session directory, a session id prefix, or ``latest``.
@@ -22,9 +23,10 @@ import argparse
 import json
 import sys
 import time
+from datetime import date
 from pathlib import Path
 
-from . import __version__, attribution, budget, checks, context, dashboard, paths, report, savings, setup, statusline, store, watch
+from . import __version__, attribution, budget, checks, compare, context, dashboard, paths, report, savings, setup, statusline, store, watch
 from . import sync as syncing
 from .adapters import claude_code
 
@@ -197,6 +199,16 @@ def cmd_dashboard(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_compare(args: argparse.Namespace) -> int:
+    conn = store.open_db(args.db)
+    if args.sync:
+        syncing.sync(conn, args.root)
+    days = [d for s in store.sessions(conn) for d in compare.measure(store.load_events(conn, s["session_id"]))]
+    result = compare.split(days, args.date, first=args.first, last=args.last)
+    print(json.dumps(result.to_dict(), indent=2) if args.json else compare.text(result))
+    return 0
+
+
 def cmd_savings(args: argparse.Namespace) -> int:
     if args.all:
         return _savings_all(args)
@@ -334,10 +346,19 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--json", action="store_true")
     v.set_defaults(fn=cmd_savings)
 
+    m = sub.add_parser("compare", help="waste per dollar before and after a date")
+    m.add_argument("date", type=date.fromisoformat, metavar="YYYY-MM-DD", help="first day of the second period")
+    m.add_argument("--from", dest="first", type=date.fromisoformat, metavar="YYYY-MM-DD", help="ignore earlier days")
+    m.add_argument("--to", dest="last", type=date.fromisoformat, metavar="YYYY-MM-DD", help="ignore later days")
+    m.add_argument("--json", action="store_true")
+    m.add_argument("--no-sync", dest="sync", action="store_false", help="skip scanning for new sessions")
+    _db_arg(m)
+    m.set_defaults(fn=cmd_compare)
+
     d = sub.add_parser("dashboard", help="build a static HTML dashboard over the SQLite store")
     _db_arg(d)
     d.add_argument("--out", default=str(paths.dashboard_dir()), help="output directory (default %(default)s)")
-    d.add_argument("--sessions", type=int, default=60, help="most recent sessions to include")
+    d.add_argument("--sessions", type=int, metavar="N", help="only the newest N sessions (default: all)")
     d.add_argument("--days", type=int, default=45, help="days shown in the spend chart")
     d.add_argument("--no-sync", dest="sync", action="store_false",
                    help="do not scan ~/.claude/projects for new or changed sessions first")

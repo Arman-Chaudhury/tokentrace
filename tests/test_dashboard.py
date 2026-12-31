@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import dataclasses
+
 from tokentrace import attribution, cli, dashboard, store, viz
 from tokentrace import sync as syncing
 from tokentrace.adapters import claude_code
@@ -76,3 +78,21 @@ def test_cli_dashboard(projects_root, tmp_path, capsys):
     assert rc == 0
     assert (tmp_path / "out" / "index.html").exists()
     assert "synced 1" in capsys.readouterr().err
+
+
+def test_dashboard_shows_context_and_weekly_waste(projects_root, tmp_path):
+    conn = store.open_db(tmp_path / "t.db")
+    syncing.sync(conn, projects_root)
+    page = dashboard.build(conn, tmp_path / "site").read_text(encoding="utf-8")
+    assert "Waste per $100 spent, by week" in page and "Numbers by week" in page
+    assert 'id="context"' in page and "No session here records its context pieces" in page
+
+
+def test_dashboard_says_when_it_leaves_sessions_out(session_path, projects_root, tmp_path):
+    conn = store.open_db(tmp_path / "t.db")
+    syncing.sync(conn, projects_root)
+    events = [dataclasses.replace(e, id=f"b{e.id}", session_id="second") for e in claude_code.parse_session(session_path)]
+    store.ingest(conn, events)
+    assert "2 sessions, price table" in (everything := dashboard.build(conn, tmp_path / "a").read_text(encoding="utf-8"))
+    assert "Only the newest" not in everything
+    assert "Only the newest 1 of 2 sessions" in dashboard.build(conn, tmp_path / "b", session_limit=1).read_text(encoding="utf-8")
