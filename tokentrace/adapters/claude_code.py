@@ -43,23 +43,28 @@ DEFAULT_ROOT = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".clau
 # Session discovery
 # --------------------------------------------------------------------------- #
 
-def list_sessions(root: Path | str = DEFAULT_ROOT) -> list[dict[str, Any]]:
-    """Return every main-thread transcript under ``root`` with light metadata."""
+def list_sessions(root: Path | str = DEFAULT_ROOT, titles: bool = True) -> list[dict[str, Any]]:
+    """Return every main-thread transcript under ``root`` with light metadata.
+
+    ``titles=False`` skips reading the files, which is much faster.
+    ``modified`` is the newest write to the main file or any subagent file.
+    """
     root = Path(root)
     out: list[dict[str, Any]] = []
     for p in sorted(root.glob("*/*.jsonl")):
         if p.parent.name == "subagents":
             continue
-        meta = _peek_metadata(p)
+        meta = _peek_metadata(p) if titles else {}
         st = p.stat()
+        subs = _subagent_files(p)
         out.append({
             "session_id": p.stem,
             "path": str(p),
             "project": p.parent.name,
             "bytes": st.st_size,
-            "modified": st.st_mtime,
+            "modified": max([st.st_mtime, *(q.stat().st_mtime for q in subs)]),
             "title": meta.get("title"),
-            "subagents": len(_subagent_files(p)),
+            "subagents": len(subs),
         })
     out.sort(key=lambda d: d["modified"], reverse=True)
     return out

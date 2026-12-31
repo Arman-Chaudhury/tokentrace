@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from tokentrace import attribution, cli, dashboard, store, viz
+from tokentrace import sync as syncing
 from tokentrace.adapters import claude_code
 
 from conftest import SESSION
@@ -58,9 +59,8 @@ def test_stacked_bars_and_composition():
 
 def test_dashboard_build_and_sync(session_path, projects_root, tmp_path):
     conn = store.open_db(tmp_path / "d.db")
-    done, skipped = dashboard.sync(conn, projects_root)
-    assert (done, skipped) == (1, 0)
-    assert dashboard.sync(conn, projects_root) == (0, 1)        # unchanged file is skipped
+    assert syncing.sync(conn, projects_root).stored == 1
+    assert syncing.sync(conn, projects_root).unchanged == 1        # unchanged file is skipped
     index = dashboard.build(conn, tmp_path / "dash")
     page = index.read_text()
     assert "fixture session" in page and 'class="flow"' in page and "Spend per day" in page

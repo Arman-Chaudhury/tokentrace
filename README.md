@@ -65,13 +65,20 @@ No runtime dependencies. Python 3.11 or newer.
 | `tokentrace sessions` | List Claude Code sessions on this machine, newest first |
 | `tokentrace report <target>` | Text report. `--format json` for the full tree, `--format html --out r.html` for a page with a context-growth chart and a collapsible attribution tree |
 | `tokentrace check <target>` | Findings only. Exit code 1 if any finding is error-level, so it can gate a script |
-| `tokentrace ingest <target>... --db usage.db` | Store parsed events in SQLite |
-| `tokentrace totals --db usage.db` | Per-day, per-model tokens and cost from the database |
-| `tokentrace dashboard [--open]` | Sync every session on the machine into the SQLite store, then write a static dashboard to `reports/dashboard/`: spend per day by model, a flow diagram of cost from models through activities to tools, token mix, a sessions table linking to a full report page per session, tools and recurring findings across sessions. No server, no JavaScript dependencies |
+| `tokentrace sync` | Copy every new or changed session into the database. `--import-db FILE` first merges in another tokentrace database |
+| `tokentrace ingest <target>...` | Store only the sessions you name |
+| `tokentrace totals` | Per-day, per-model tokens and cost from the database |
+| `tokentrace dashboard [--open]` | Sync every session on the machine into the SQLite store, then write a static dashboard: spend per day by model, a flow diagram of cost from models through activities to tools, token mix, a sessions table linking to a full report page per session, tools and recurring findings across sessions. No server, no JavaScript dependencies |
 | `tokentrace savings [<target>]` | Concrete ways to lower the cost of a session, each with the dollars it would have saved and the evidence. `--all` adds them up across every session in the database. Also shown in `report` and on the dashboard's Savings tab |
 | `tokentrace watch [<target>]` | Follow a live session. Prints one line per turn as it runs, with the turn's cost, the current context size and cache hit rate, and the running session total, plus any new waste finding. Defaults to the most recent session. Also warns when the session or the day nears and passes a budget, and when an idle session's prompt cache is about to expire (see below) |
 
 `<target>` is a transcript path, a session directory, a session id prefix, or `latest`.
+
+### Your history
+
+Claude Code deletes local transcripts after 30 days by default (`cleanupPeriodDays`). tokentrace keeps its own copy of the token counts in `~/.local/share/tokentrace/usage.db`, so run `tokentrace sync` at least once a month. A session stays in the database after its transcript is gone, and a stored session is never replaced by a shorter one. Set `TOKENTRACE_HOME` to keep the database somewhere else, or pass `--db`.
+
+The database holds token counts, tool names, file paths, commands, and the first 200 characters of each prompt. It never leaves your machine.
 
 ### Alerts in `watch`
 

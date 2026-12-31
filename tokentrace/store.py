@@ -55,8 +55,12 @@ COLUMNS = (
 )
 
 
+SESSION_COLUMNS = ("session_id", "source", "path", "title", "first_ts", "last_ts", "ingested_at", "pricing_version")
+
+
 def open_db(path: Path | str) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(path))
+    Path(path).expanduser().parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(Path(path).expanduser()), timeout=30)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
     return conn
@@ -85,7 +89,8 @@ def ingest(conn: sqlite3.Connection, events: Iterable[Event], path: str | None =
             f"INSERT INTO events ({', '.join(COLUMNS)}) VALUES ({', '.join('?' * len(COLUMNS))})", rows
         )
         conn.execute(
-            "INSERT OR REPLACE INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            f"INSERT OR REPLACE INTO sessions ({', '.join(SESSION_COLUMNS)}) "
+            f"VALUES ({', '.join('?' * len(SESSION_COLUMNS))})",
             (
                 session_id, source, path, title,
                 ts_values[0] if ts_values else None, ts_values[-1] if ts_values else None,
@@ -93,6 +98,24 @@ def ingest(conn: sqlite3.Connection, events: Iterable[Event], path: str | None =
             ),
         )
     return len(rows)
+
+
+def call_count(conn: sqlite3.Connection, session_id: str) -> int:
+    return conn.execute("SELECT COUNT(*) FROM events WHERE session_id = ? AND kind = 'api_call'",
+                        (session_id,)).fetchone()[0]
+
+
+def copy_session(src: sqlite3.Connection, dst: sqlite3.Connection, session: dict[str, Any]) -> None:
+    """Copy one session row and its events between stores, replacing what ``dst`` has."""
+    sid = session["session_id"]
+    rows = src.execute(f"SELECT {', '.join(COLUMNS)} FROM events WHERE session_id = ?", (sid,)).fetchall()
+    with dst:
+        dst.execute("DELETE FROM events WHERE session_id = ?", (sid,))
+        dst.executemany(f"INSERT INTO events ({', '.join(COLUMNS)}) VALUES ({', '.join('?' * len(COLUMNS))})",
+                        [tuple(r) for r in rows])
+        dst.execute(f"INSERT OR REPLACE INTO sessions ({', '.join(SESSION_COLUMNS)}) "
+                    f"VALUES ({', '.join('?' * len(SESSION_COLUMNS))})",
+                    tuple(session.get(c) for c in SESSION_COLUMNS))
 
 
 def load_events(conn: sqlite3.Connection, session_id: str) -> list[Event]:

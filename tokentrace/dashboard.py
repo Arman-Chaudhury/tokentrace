@@ -15,34 +15,11 @@ from pathlib import Path
 from typing import Any
 
 from . import attribution, checks, pricing, report, savings, store, viz
-from .adapters import claude_code
 from .schema import Usage
 
 
 def _esc(s: Any) -> str:
     return html.escape(str(s if s is not None else ""))
-
-
-def sync(conn: sqlite3.Connection, root: Path | str | None = None) -> tuple[int, int]:
-    """Ingest new or changed Claude Code sessions.  Returns (ingested, skipped)."""
-    known = {s["session_id"]: s for s in store.sessions(conn)}
-    done = skipped = 0
-    for r in claude_code.list_sessions(root or claude_code.DEFAULT_ROOT):
-        if r["bytes"] == 0:
-            continue
-        k = known.get(r["session_id"])
-        # Re-ingest when the file changed or when it was stored under an older
-        # price table (older rows may lack fields the current pricing reads).
-        if k and k["ingested_at"] >= r["modified"] and k["pricing_version"] == pricing.PRICING_VERSION:
-            skipped += 1
-            continue
-        events = claude_code.parse_session(r["path"])
-        if not events:
-            continue
-        attr = attribution.build(events)
-        store.ingest(conn, events, path=r["path"], title=attr.title)
-        done += 1
-    return done, skipped
 
 
 def build(conn: sqlite3.Connection, out_dir: Path | str, session_limit: int = 60, days: int = 45,
