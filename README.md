@@ -70,15 +70,27 @@ No runtime dependencies. Python 3.11 or newer.
 | `tokentrace totals` | Per-day, per-model tokens and cost from the database |
 | `tokentrace dashboard [--open]` | Sync every session on the machine into the SQLite store, then write a static dashboard: spend per day by model, a flow diagram of cost from models through activities to tools, token mix, a sessions table linking to a full report page per session, tools and recurring findings across sessions. No server, no JavaScript dependencies |
 | `tokentrace savings [<target>]` | Concrete ways to lower the cost of a session, each with the dollars it would have saved and the evidence. `--all` adds them up across every session in the database. Also shown in `report` and on the dashboard's Savings tab |
+| `tokentrace setup [--write]` | Add the status line below and an automatic sync at the end of each session to `~/.claude/settings.json`. Shows the change first; `--write` applies it and keeps a copy of the old file |
+| `tokentrace statusline` | Print a status bar line from the JSON Claude Code sends on stdin |
 | `tokentrace watch [<target>]` | Follow a live session. Prints one line per turn as it runs, with the turn's cost, the current context size and cache hit rate, and the running session total, plus any new waste finding. Defaults to the most recent session. Also warns when the session or the day nears and passes a budget, and when an idle session's prompt cache is about to expire (see below) |
 
 `<target>` is a transcript path, a session directory, a session id prefix, or `latest`.
 
 ### Your history
 
-Claude Code deletes local transcripts after 30 days by default (`cleanupPeriodDays`). tokentrace keeps its own copy of the token counts in `~/.local/share/tokentrace/usage.db`, so run `tokentrace sync` at least once a month. A session stays in the database after its transcript is gone. If you resume it later, Claude Code starts a new file under the same id, and the two halves are merged. Set `TOKENTRACE_HOME` to keep the database somewhere else, or pass `--db`.
+Claude Code deletes local transcripts after 30 days by default (`cleanupPeriodDays`). tokentrace keeps its own copy of the token counts in `~/.local/share/tokentrace/usage.db`, so sync at least once a month: run `tokentrace sync`, or let `tokentrace setup --write` do it whenever a session ends. A session stays in the database after its transcript is gone. If you resume it later, Claude Code starts a new file under the same id, and the two halves are merged. Set `TOKENTRACE_HOME` to keep the database somewhere else, or pass `--db`.
 
 The database holds token counts, tool names, file paths, commands, and the first 200 characters of each prompt. It never leaves your machine.
+
+### Status line
+
+`tokentrace setup --write` puts this at the bottom of Claude Code:
+
+```
+$4.10 of $20.00 | context 92k (9%) | cache 34m left, late return +$0.72 | 2 cache misses +$2.42 (tools changed)
+```
+
+The cache part is the useful one. It counts down to the moment your cached context expires and gives the extra cost of coming back after that. It turns yellow 10 minutes before, which is the cheap time to /compact, and red once the cache is cold. The session budget comes from the config file below. The line is built only from what Claude Code sends, so it takes about 50 ms even in a very long session.
 
 ### Alerts in `watch`
 
@@ -154,7 +166,6 @@ If a Claude Code release changes any of this, the fixture-based tests fail befor
 
 ## Roadmap
 
-- Show cost and cache time left in the Claude Code status line, so the alerts reach you without a second terminal.
 - Track whether habits change: free-savings waste per dollar spent, week over week, on the dashboard.
 - An effort tip in `savings`, using the effort level recorded on each call.
 - Publish to PyPI so `uvx tokentrace` works without cloning.

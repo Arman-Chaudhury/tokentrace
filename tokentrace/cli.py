@@ -3,6 +3,7 @@
     tokentrace sessions                      list Claude Code sessions on this machine
     tokentrace report <target> [--format]    per-step attribution report for one session
     tokentrace check <target>                findings only; exit 1 on any error-level finding
+    tokentrace setup [--write]               add the status line and automatic sync to Claude Code
     tokentrace sync                          copy every session into the permanent database
     tokentrace ingest <target>...            store chosen sessions in the database
     tokentrace totals                        per-day, per-model totals from the database
@@ -22,7 +23,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, attribution, budget, checks, dashboard, paths, report, savings, statusline, store, watch
+from . import __version__, attribution, budget, checks, dashboard, paths, report, savings, setup, statusline, store, watch
 from . import sync as syncing
 from .adapters import claude_code
 
@@ -132,6 +133,23 @@ def cmd_watch(args: argparse.Namespace) -> int:
                                      day_usd=args.day_budget, warn_at=args.warn_at,
                                      notify=True if args.notify else None)
     return watch.watch(args.target, root=args.root, interval=args.interval, once=args.once, limits=limits)
+
+
+def cmd_setup(args: argparse.Namespace) -> int:
+    path = Path(args.settings).expanduser()
+    old = setup.load(path)
+    new, notes = setup.plan(old, setup.executable(), statusline=not args.no_statusline, hook=not args.no_sync,
+                            replace_statusline=args.replace_statusline)
+    print("\n".join(notes))
+    if new == old:
+        return 0
+    if not args.write:
+        changed = {k: new[k] for k in ("statusLine", "hooks") if new.get(k) != old.get(k)}
+        print(f"\nWould set in {path}:\n{json.dumps(changed, indent=2)}\n\nRun again with --write to apply.")
+        return 0
+    backup = setup.write(path, new)
+    print(f"\nwrote {path}" + (f" (old version: {backup})" if backup else ""))
+    return 0
 
 
 def cmd_statusline(args: argparse.Namespace) -> int:
@@ -259,6 +277,14 @@ def build_parser() -> argparse.ArgumentParser:
                    help="turn off budget and cache-expiry alerts")
     w.add_argument("--config", help=f"config file with a [budget] table (default {budget.CONFIG_PATH})")
     w.set_defaults(fn=cmd_watch)
+
+    u = sub.add_parser("setup", help="add the status line and automatic sync to Claude Code's settings")
+    u.add_argument("--write", action="store_true", help="apply the change; without it, only show it")
+    u.add_argument("--settings", default=str(setup.SETTINGS), help="settings file (default %(default)s)")
+    u.add_argument("--no-statusline", action="store_true", help="leave the status line alone")
+    u.add_argument("--no-sync", action="store_true", help="do not sync when a session ends")
+    u.add_argument("--replace-statusline", action="store_true", help="replace a status line you already have")
+    u.set_defaults(fn=cmd_setup)
 
     n = sub.add_parser("statusline", help="one line for Claude Code's status bar; reads JSON on stdin")
     n.add_argument("--config", help=f"config file with a [budget] table (default {budget.CONFIG_PATH})")
