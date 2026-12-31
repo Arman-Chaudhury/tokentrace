@@ -82,7 +82,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
     conn = store.open_db(args.db)
     if args.import_db:
         copied, skipped = syncing.import_db(conn, args.import_db)
-        print(f"imported {copied} sessions from {args.import_db} ({skipped} already here)")
+        print(f"imported {copied} sessions from {args.import_db} ({skipped} with nothing new)")
     res = syncing.sync(conn, args.root)
     if not args.quiet:
         rows = store.sessions(conn)
@@ -93,8 +93,8 @@ def cmd_sync(args: argparse.Namespace) -> int:
 
 
 def _sync_line(r: syncing.Result) -> str:
-    kept = f", {r.kept} kept because the stored copy is longer" if r.kept else ""
-    return f"synced {r.stored} new or changed sessions ({r.unchanged} unchanged{kept})"
+    merged = f", {r.merged} merged with calls the file no longer has" if r.merged else ""
+    return f"synced {r.stored} new or changed sessions ({r.unchanged} unchanged{merged})"
 
 
 def cmd_ingest(args: argparse.Namespace) -> int:

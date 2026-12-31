@@ -76,7 +76,7 @@ No runtime dependencies. Python 3.11 or newer.
 
 ### Your history
 
-Claude Code deletes local transcripts after 30 days by default (`cleanupPeriodDays`). tokentrace keeps its own copy of the token counts in `~/.local/share/tokentrace/usage.db`, so run `tokentrace sync` at least once a month. A session stays in the database after its transcript is gone, and a stored session is never replaced by a shorter one. Set `TOKENTRACE_HOME` to keep the database somewhere else, or pass `--db`.
+Claude Code deletes local transcripts after 30 days by default (`cleanupPeriodDays`). tokentrace keeps its own copy of the token counts in `~/.local/share/tokentrace/usage.db`, so run `tokentrace sync` at least once a month. A session stays in the database after its transcript is gone. If you resume it later, Claude Code starts a new file under the same id, and the two halves are merged. Set `TOKENTRACE_HOME` to keep the database somewhere else, or pass `--db`.
 
 The database holds token counts, tool names, file paths, commands, and the first 200 characters of each prompt. It never leaves your machine.
 
