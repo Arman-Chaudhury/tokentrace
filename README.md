@@ -1,67 +1,44 @@
 # tokentrace
 
-Per-step token and cost attribution for AI agent runs.
+See where Claude Code spends your money, and what to change.
 
-Tools like Claude Code tell you what a session cost. tokentrace tells you **where it went**: which turn, which subagent, which tool call, and which waste pattern (re-reading the same file, a 20k-character shell dump, a cache rebuilt after an idle gap, a compaction) drove the number. It then cross-checks its own totals against the numbers the source tool recorded, so you know when to trust the breakdown.
+Claude Code tells you what a session cost. tokentrace reads the transcripts already on your machine and tells you **why**: which turn, tool call, or subagent spent it, what the model kept re-reading, and which habits cost you the most. It also checks its own totals against Claude Code's, so you know how far to trust the breakdown.
 
-It reads Claude Code's local transcripts today. The event schema and the SQLite store are tool-neutral so that Cursor, Codex, or raw API logs can be added as adapters and compared side by side.
+![Savings tab of the dashboard, with waste per $100 spent by week](https://raw.githubusercontent.com/Arman-Chaudhury/tokentrace/main/docs/savings.png)
+
+## Try it
 
 ```
-$ tokentrace report 9cc94229 --rows 5
+uvx tokentrace demo --open         # a dashboard of invented sessions
+uvx tokentrace dashboard --open    # the same for your own
+```
 
-tokentrace report  session 9cc94229-abdc-4433-a5b1-53c5781956d8
-title: munisignal project lookup
-span: 2026-07-21T19:05:51.251Z .. 2026-09-28T02:58:52.189Z (1639.9h wall, 6.4h active)   pricing table 2026-10-06
+The screenshots and sample output here come from the demo. Everything runs locally and nothing is sent anywhere. Python 3.11 or newer, no dependencies.
 
-TOTAL  $190.00   97,748,142 tokens   (input 10,575, cache read 88,107,639, cache write 9,249,390, output 380,538)
+To keep it, run `uv tool install tokentrace`, then `tokentrace setup --write` for the [status line](#status-line) and an automatic sync.
 
-BY AGENT  (top 5 of 133; inclusive cost rolls subagents into their parent)
-  agent                                           calls  tools   own cost  incl cost   time
-  session                                           355    279    $167.41    $190.00 1639.9h
-  agent general-purpose: Distill research jou...     22     21      $2.17      $2.17     9m
-  agent workflow-subagent: a596fddc4fa48c562         17     17      $0.76      $0.76     4m
-  ...
-  ... 128 more agents, 418 calls, $18.53 own cost
+## What it shows you
 
-BY TURN  (top 5 of 108 by cost, subagents included)
+```
+$ tokentrace report 3d87b13c --rows 4
+
+TOTAL  $9.53   5,194,094 tokens   (input 180, cache read 4,708,797, cache write 450,665, output 34,452)
+
+BY TURN  (top 4 of 7 by cost, subagents included)
   turn                                                        calls  tools       cost  share
-  turn 3: Are you able to use the research mode on this?        469      3     $20.78    11%
-  turn 112: The EXCEPTION runs next and rollback is calle...      1      0      $6.80     4%
-  turn 111: I just want to commit the changes up until db...      1      0      $6.77     4%
-
-BY TOOL  (issue cost = share of the API calls that emitted the tool call; incl = plus spawned subagents)
-  tool              calls errors  result chars  ~ctx tokens  issue cost  incl cost
-  Bash                280     21       346,415       86,603      $68.67     $68.67
-  Workflow              2      0         2,440          610       $0.61     $21.03
-  ToolSearch          116      0             0            0      $10.19     $10.19
-
-FINDINGS (41)
-  [warn ] oversized_result         Read: /Users/.../journal.jsonl returned 51,122 chars (~12,780 tokens) into context of agent aa6106e2226bba587
-  [warn ] unrecorded_source_usage  source counts 43,712,415 more cache_read tokens than the transcript records (compaction summaries, away summaries, classifier calls on the same model); these are billed but cannot be attributed to a step
-  [info ] cache_rewarm             386,085 tokens re-written to cache after a 1331-minute gap (turn 42), ~$4.73 more than a cache hit
-  [info ] compaction               context compacted (auto): 429,393 -> 6,009 tokens at turn 31
-  [info ] reconciliation           snapshot window covers 113 of 820 API calls (2026-09-05T04:15:52Z to 2026-09-28T02:58:52Z): parsed $104.76 vs source $167.33; cache_write, output match within 2%. ...
+  turn 7: Add a test for the edge case                            4      3      $2.42    25%
+  turn 5: Add a test for the edge case                            8      7      $2.24    24%
+  turn 4: Can you explain why that failed?                       15     14      $2.11    22%
+  turn 1: Fix duplicate tags                                      9      8      $0.90     9%
 ```
 
-A turn with one API call that costs $6.80 is not a typo: after a long idle gap the 540k-token context is re-written to the cache at the cache-write rate. The `cache_rewarm` findings quantify exactly that.
-
-## Install
-
-Project-local only, no global installs:
-
-```
-cd tokentrace
-uv venv --python 3.12
-uv pip install -e ".[dev]"
-.venv/bin/tokentrace --help
-```
-
-No runtime dependencies. Python 3.11 or newer.
+Turn 7 made four calls and still cost the most. The person had been away for more than an hour, so the prompt cache had expired and the whole context was written again at 80 times the price of reading it (40 times on Opus and Sonnet). tokentrace finds these, prices them, and with `watch` or the status line warns you before the next one.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
+| `tokentrace demo [--open]` | Write invented sessions and a dashboard of them to a separate folder |
 | `tokentrace sessions` | List Claude Code sessions on this machine, newest first |
 | `tokentrace report <target>` | Text report. `--format json` for the full tree, `--format html --out r.html` for a page with a context-growth chart and a collapsible attribution tree |
 | `tokentrace check <target>` | Findings only. Exit code 1 if any finding is error-level, so it can gate a script |
@@ -70,7 +47,7 @@ No runtime dependencies. Python 3.11 or newer.
 | `tokentrace compare <date>` | Waste per $100 spent before and after a day you changed something, with a 95% interval so you can tell a real change from chance. `--from` and `--to` limit the days |
 | `tokentrace ingest <target>...` | Store only the sessions you name |
 | `tokentrace totals` | Per-day, per-model tokens and cost from the database |
-| `tokentrace dashboard [--open]` | Sync every session on the machine into the SQLite store, then write a static dashboard: spend per day by model, a flow diagram of cost from models through activities to tools, token mix, a sessions table linking to a full report page per session, tools and recurring findings across sessions. No server, no JavaScript dependencies |
+| `tokentrace dashboard [--open]` | Sync every session on the machine into the SQLite store, then write a static dashboard: spend per day by model, a flow diagram of cost from models through activities to tools, waste per $100 by week, savings, what fills the context, and a full report page per session. No server, no JavaScript dependencies |
 | `tokentrace savings [<target>]` | Concrete ways to lower the cost of a session, each with the dollars it would have saved and the evidence. `--all` adds them up across every session in the database. Also shown in `report` and on the dashboard's Savings tab |
 | `tokentrace setup [--write]` | Add the status line below and an automatic sync at the end of each session to `~/.claude/settings.json`. Shows the change first; `--write` applies it and keeps a copy of the old file |
 | `tokentrace statusline` | Print a status bar line from the JSON Claude Code sends on stdin |
@@ -117,7 +94,7 @@ notify = true
 
 ## How attribution works
 
-1. The adapter turns a transcript into flat **events**: `prompt`, `api_call`, `tool_use`, `tool_result`, `compaction`, `cost_snapshot`. Each carries the session, the agent (main thread or subagent id), the turn, a parent link, and the four token counters.
+1. The adapter turns a transcript into flat **events**: `prompt`, `api_call`, `tool_use`, `tool_result`, `compaction`, `context`, `cost_snapshot`. The format is not tied to Claude Code, so other tools can be added as adapters. Each carries the session, the agent (main thread or subagent id), the turn, a parent link, and the four token counters.
 2. `attribution.build` rebuilds the tree: session, then turns, then the tool calls each turn made, with subagents nested under the `Agent` call that spawned them.
 3. An API call's tokens and cost are split equally among the tool calls it emitted. Calls that emitted no tool land in a `reasoning` leaf for that turn. Everything rolls up, so inclusive numbers at every level sum to the session total. A check enforces this.
 4. Cost uses a **versioned list-price table** (`pricing.py`). The version is stored with every ingest so historic sessions can be recomputed when prices change. Unknown models are counted at $0 and flagged. Cache writes are priced by TTL: 1.25x input for 5-minute writes and 2x input for 1-hour writes. Claude Code writes almost all of its cache with the 1-hour TTL, so pricing every write at the 5-minute rate understates a session by roughly a sixth.
@@ -126,21 +103,13 @@ notify = true
 
 The tree says which step spent the money. `tokentrace context` says what the model was re-reading, and what each piece cost for as long as it stayed. Every API call pays for its whole prompt again, so a file read early in a long session is paid for on every later call.
 
-```
-$ tokentrace context --all --since 2026-12-01 --rows 3
-
-16 sessions since 2026-12-01: $200.79 estimated
-
-CONTEXT COST  (every call pays for its whole prompt again; 91% of input cost itemized)
-  what                        ~tokens in  entering  carrying     total  share
-  replies and thinking         1,933,579    $14.05    $26.74    $40.79    20%
-  tool output                  2,546,308    $15.60    $24.93    $40.53    20%
-  images and documents           788,680     $5.61     $9.58    $15.19     8%
-  ...
-  (generating output)                                           $42.86    21%
-```
+![Context tab of the dashboard, listing cost by kind of content](https://raw.githubusercontent.com/Arman-Chaudhury/tokentrace/main/docs/context.png)
 
 The API reports the exact prompt size of every call. The growth since the previous call is divided among the pieces of text that arrived in between, in proportion to their size, and each call's input cost is laid over the pieces in prompt order: cache reads at the front, then cache writes, then fresh input. The pieces therefore add up to the real cost, and a check fails if they don't. Growth that the recorded text can't explain is shown as `not itemized`. Claude Code 2.1.302 and later record the system prompt, tool definitions, and instruction files. In older sessions those show up as `not itemized`. tokentrace stores their sizes and names, not their text.
+
+### Did a change of habit help?
+
+Total spend can't answer that, since a busy week costs more than a quiet one. `tokentrace compare 2026-12-03` measures waste per $100 spent before and after that day and gives a 95% interval from resampling whole sessions. If the interval includes zero, it says the difference could be chance.
 
 ### Checks
 
@@ -170,13 +139,13 @@ The API reports the exact prompt size of every call. The growth since the previo
 | Disconnect MCP servers you are not using | free | What it cost to carry the tool definitions and instructions of servers whose tools were never called |
 | Shorten long instruction and memory files | tradeoff | Half the cost of carrying each CLAUDE.md or memory file over 2,000 tokens |
 | Compact when the context passes 200k | tradeoff | The main thread replayed with a /compact each time it crosses `--cap`. The cost of each compaction (one full read, a summary, a fresh write) is subtracted |
-| Use a cheaper model for routine turns | tradeoff | The same calls priced one tier down (Fable to Opus 5.5, Opus to Sonnet 5.5) |
+| Use a cheaper model for routine turns | tradeoff | The same calls priced one tier down (Fable to Opus 5.6, Opus to Sonnet 5.6) |
 
-Across 79 of the author's sessions ($1,487), the free wins came to about $574. Almost all of that came from returning to large sessions after more than an hour away.
+Across 93 of the author's sessions ($1,836), the free wins came to about $717. Of that, $609 came from returning to large sessions after more than an hour away.
 
 ## Claude Code transcript facts the parser relies on
 
-Verified against Claude Code 2.1.216 through 2.1.301 on macOS. Pinned in the fixture under `tests/`.
+Verified against Claude Code 2.1.216 through 2.1.358 on macOS. Pinned in the fixture under `tests/`.
 
 - Transcripts live in `~/.claude/projects/<project-slug>/<session-id>.jsonl`. Subagents are in `<session-id>/subagents/agent-<id>.jsonl` with a sibling `.meta.json` holding the `toolUseId` of the `Agent` call that spawned them.
 - One API response is written as several `assistant` lines that share `message.id` and repeat the same `usage` block. Usage is counted once per message id.
@@ -184,6 +153,8 @@ Verified against Claude Code 2.1.216 through 2.1.301 on macOS. Pinned in the fix
 - `system` lines with `subtype: "compact_boundary"` mark compaction; `compactMetadata` has `preTokens` and `postTokens`. The follow-up `user` line has `isCompactSummary: true` and does not start a new turn.
 - `cost-state` lines are Claude Code's own running totals per model, used for reconciliation. They cover only the current process lifetime (`startTime`) and are written periodically, so parsed events are restricted to that window before comparing. They key usage by the model active at snapshot time, so a session that changed model is compared in aggregate first.
 - `usage.cache_creation` splits each cache write into `ephemeral_1h_input_tokens` and `ephemeral_5m_input_tokens`. Claude Code uses the 1-hour TTL for nearly all writes.
+- `api-request-shape` lines (2.1.302 and later) hold the system prompt and tool definitions. `attachment` lines hold injected text such as instruction files and the skill list; what was sent is in `rendered`, and an attachment without it never reached the model.
+- `toolUseResult.stdout` can be far longer than what the model saw. Output over 30,000 characters is cut to a preview, so sizes come from the `tool_result` block.
 - `<synthetic>` is the model name for locally generated messages and is priced at zero.
 
 If a Claude Code release changes any of this, the fixture-based tests fail before the report silently goes wrong.
@@ -191,14 +162,17 @@ If a Claude Code release changes any of this, the fixture-based tests fail befor
 ## Roadmap
 
 - An effort tip in `savings`, using the effort level recorded on each call.
-- Publish to PyPI so `uvx tokentrace` works without cloning.
 - Reconciliation against the Anthropic usage API, not only the local `cost-state` (needs an Admin key).
 - More adapters (Cursor, Codex CLI, raw API logs) producing the same events, then side-by-side comparison of the same task run in two tools.
 
 ## Development
 
 ```
+uv venv --python 3.12
+uv pip install -e ".[dev]"
 .venv/bin/python -m pytest -q
 ```
+
+To release, change `__version__` in `tokentrace/__init__.py`, then push a tag with the same number (`v0.2.0`).
 
 MIT license.
